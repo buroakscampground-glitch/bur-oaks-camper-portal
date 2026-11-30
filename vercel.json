@@ -49,6 +49,18 @@
       "schedule": "0 13 * * *"
     },
     {
+      "path": "/api/cron/daily-payment-report",
+      "schedule": "15 12 * * *"
+    },
+    {
+      "path": "/api/cron/daily-payment-report-retry",
+      "schedule": "15 13 * * *"
+    },
+    {
+      "path": "/api/cron/daily-payment-report-retry-late",
+      "schedule": "15 14 * * *"
+    },
+    {
       "path": "/api/cron/daily-maintenance-work-orders",
       "schedule": "0 12 * * *"
     },

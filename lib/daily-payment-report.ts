@@ -150,7 +150,7 @@ function parseSender(value: string) {
   return match ? { name: match[1].trim().replace(/^"|"$/g, '') || undefined, email: match[2].trim() } : { email: value.trim() }
 }
 
-async function sendPaymentReportEmail(to: string, pdfBytes: Uint8Array, reportDate: string, count: number, total: number): Promise<DeliveryResult> {
+export async function sendDailyPaymentPrint(to: string, pdfBytes: Uint8Array, reportDate: string, count: number, total: number): Promise<DeliveryResult> {
   const from = (process.env.SENDGRID_FROM || process.env.ADMIN_ALERT_FROM || process.env.INVOICE_EMAIL_FROM || '').trim()
   if (!from) return { sent: false, provider: null, error: 'The campground email sender is not configured.' }
   const filename = `bur-oaks-daily-payments-${reportDate}.pdf`
@@ -159,12 +159,14 @@ async function sendPaymentReportEmail(to: string, pdfBytes: Uint8Array, reportDa
   const attachment = Buffer.from(pdfBytes).toString('base64')
 
   if (process.env.SENDGRID_API_KEY) {
-    const response = await fetch('https://api.sendgrid.com/v3/mail/send', { method: 'POST', headers: { Authorization: `Bearer ${process.env.SENDGRID_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ personalizations: [{ to: [{ email: to }], subject }], from: parseSender(from), reply_to: { email: parseSender(process.env.SENDGRID_REPLY_TO || 'buroakscampground@gmail.com').email }, content: [{ type: 'text/plain', value: text }, { type: 'text/html', value: `<p>${text}</p><p><strong>The printable PDF is attached.</strong></p>` }], attachments: [{ content: attachment, filename, type: 'application/pdf', disposition: 'attachment' }] }) })
+    const response = await fetch('https://api.sendgrid.com/v3/mail/send', { method: 'POST', headers: { Authorization: `Bearer ${process.env.SENDGRID_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ personalizations: [{ to: [{ email: to }], subject }], from: parseSender(from), reply_to: { email: parseSender(process.env.SENDGRID_REPLY_TO || 'buroakscampground@gmail.com').email }, content: [{ type: 'text/plain', value: text }], attachments: [{ content: attachment, filename, type: 'application/pdf', disposition: 'attachment' }] }) })
+    if (response.status >= 500) throw new Error(`SendGrid could not confirm delivery (${response.status}).`)
     if (!response.ok) return { sent: false, provider: 'sendgrid', error: await response.text().catch(() => `SendGrid error ${response.status}`) }
     return { sent: true, provider: 'sendgrid', providerMessageId: response.headers.get('x-message-id') }
   }
   if (process.env.RESEND_API_KEY) {
-    const response = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ from, to: [to], reply_to: process.env.SENDGRID_REPLY_TO || 'buroakscampground@gmail.com', subject, text, html: `<p>${text}</p><p><strong>The printable PDF is attached.</strong></p>`, attachments: [{ filename, content: attachment }] }) })
+    const response = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ from, to: [to], reply_to: process.env.SENDGRID_REPLY_TO || 'buroakscampground@gmail.com', subject, text, attachments: [{ filename, content: attachment }] }) })
+    if (response.status >= 500) throw new Error(`Resend could not confirm delivery (${response.status}).`)
     const result = await response.json().catch(() => ({}))
     if (!response.ok) return { sent: false, provider: 'resend', error: result.message || `Resend error ${response.status}` }
     return { sent: true, provider: 'resend', providerMessageId: result.id || null }
@@ -172,11 +174,7 @@ async function sendPaymentReportEmail(to: string, pdfBytes: Uint8Array, reportDa
   return { sent: false, provider: null, error: 'SendGrid or Resend is not configured.' }
 }
 
-export async function sendDailyPaymentReport(
-  client: SupabaseClient,
-  reportDate: string,
-  options: { sendOffice?: boolean; sendPrinter?: boolean } = {},
-) {
+export async function loadDailyPaymentReport(client: SupabaseClient, reportDate: string) {
   const queryStart = `${reportDate}T00:00:00.000Z`
   const queryEnd = new Date(`${reportDate}T00:00:00.000Z`)
   queryEnd.setUTCDate(queryEnd.getUTCDate() + 2)
@@ -216,8 +214,11 @@ export async function sendDailyPaymentReport(
   const rows = [...onlineRows, ...manualRows].sort((a, b) => String(a.paid_at || '').localeCompare(String(b.paid_at || '')))
   const total = rows.reduce((sum, row) => sum + Number(row.total_due || 0), 0)
   const pdfBytes = await buildDailyPaymentPdf(rows, reportDate)
-  const officeEmail = process.env.PAYMENT_REPORT_EMAIL || process.env.PUMP_OUT_REPORT_EMAIL || 'buroakscampground@gmail.com'
-  const printerEmails = uniquePrinterEmails([
+  return { rows, total, pdfBytes }
+}
+
+export function dailyPaymentPrinters() {
+  return uniquePrinterEmails([
     process.env.PAYMENT_REPORT_PRINTER_EMAILS,
     process.env.PUMP_OUT_PRINTER_EMAIL,
     process.env.PUMP_OUT_SECOND_PRINTER_EMAIL,
@@ -225,18 +226,4 @@ export async function sendDailyPaymentReport(
     'una63106xie2gt@print.epsonconnect.com',
     'hcv125660p5464@print.epsonconnect.com',
   ])
-  const sendOffice = options.sendOffice !== false
-  const sendPrinter = options.sendPrinter !== false
-  const [office, printers] = await Promise.all([
-    sendOffice ? sendPaymentReportEmail(officeEmail, pdfBytes, reportDate, rows.length, total) : Promise.resolve({ sent: true, provider: null } as DeliveryResult),
-    sendPrinter ? Promise.all(printerEmails.map(async (email) => ({ email, delivery: await sendPaymentReportEmail(email, pdfBytes, reportDate, rows.length, total) }))) : Promise.resolve([]),
-  ])
-  const failed = printers.filter((item) => !item.delivery.sent)
-  const printer: DeliveryResult = {
-    sent: !sendPrinter || (printers.length > 0 && failed.length === 0),
-    provider: printers.every((item) => item.delivery.provider === 'sendgrid') ? 'sendgrid' : printers.every((item) => item.delivery.provider === 'resend') ? 'resend' : null,
-    providerMessageId: printers.map((item) => item.delivery.providerMessageId).filter(Boolean).join(',') || null,
-    error: failed.map((item) => `${item.email}: ${item.delivery.error || 'delivery failed'}`).join(' | ') || undefined,
-  }
-  return { rows, total, pdfBytes, office, printer, printers, officeEmail, printerEmails, sentOffice: sendOffice, sentPrinter: sendPrinter }
 }

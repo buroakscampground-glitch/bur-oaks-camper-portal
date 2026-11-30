@@ -2,7 +2,7 @@ import { createClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 import { withCronFailureAlert } from '../../../../lib/cron-failure-alert'
 import { adminAlertRecipients, sendAdminAlertEmail } from '../../../../lib/admin-alert-email'
-import { sendDailyPaymentReport } from '../../../../lib/daily-payment-report'
+import { loadDailyPaymentReport } from '../../../../lib/daily-payment-report'
 import { sendPumpOutReport } from '../../../../lib/pump-out-report'
 import { getSiteUrl } from '../../../../lib/site-url'
 import { scheduledReportRetryDecision } from '../../../../lib/scheduled-report-retry'
@@ -59,7 +59,7 @@ async function runCron(request: Request) {
 
   try {
     const [payments, pumpOuts] = await Promise.all([
-      sendDailyPaymentReport(admin, current.paymentDate, { sendOffice: false, sendPrinter: false }),
+      loadDailyPaymentReport(admin, current.paymentDate),
       sendPumpOutReport(admin, current.date, { sendOffice: false, sendPrinter: false }),
     ])
     const itemCount = payments.rows.length + pumpOuts.requests.length
@@ -92,14 +92,16 @@ async function runCron(request: Request) {
       ? await sendPumpOutReport(admin, current.date, { sendOffice: false, sendPrinter: true })
       : null
     const officeSent = retryDelivery?.office_email_status === 'sent' || !office?.skipped
-    const printerSent = retryDelivery?.printer_email_status === 'sent' || !printerRun || printerRun.printer.sent
-    const status = officeSent && printerSent
+    const printerStatus = retryDelivery?.printer_email_status === 'sent'
       ? 'sent'
-      : officeSent || (pumpOuts.requests.length > 0 && printerSent)
+      : printerRun ? (printerRun.printer.sent ? 'sent' : 'failed') : 'skipped'
+    const status = officeSent && printerStatus !== 'failed'
+      ? 'sent'
+      : officeSent || printerStatus === 'sent'
         ? 'partial'
         : 'failed'
     const errors = [office?.reason, printerRun?.printer?.error].filter(Boolean).join(' | ')
-    const recorded = await admin.from('scheduled_reports').update({ status, item_count: itemCount, office_email_status: officeSent ? 'sent' : 'failed', printer_email_status: printerSent ? 'sent' : 'failed', error_message: errors || null, completed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', reservation.id)
+    const recorded = await admin.from('scheduled_reports').update({ status, item_count: itemCount, office_email_status: officeSent ? 'sent' : 'failed', printer_email_status: printerStatus, error_message: errors || null, completed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', reservation.id)
     if (recorded.error) throw recorded.error
     return NextResponse.json({ success: status === 'sent', status, paymentCount: payments.rows.length, paymentTotal: payments.total, pumpOutCount: pumpOuts.requests.length }, { status: status === 'failed' ? 502 : 200 })
   } catch (error: any) {
