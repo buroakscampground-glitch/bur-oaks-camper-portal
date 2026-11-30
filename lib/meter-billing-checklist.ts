@@ -43,6 +43,7 @@ export type MeterBillingChecklistInput = {
   campers?: MeterBillingCamper[] | null
   submissions?: MeterBillingSubmission[] | null
   invoices?: MeterBillingInvoice[] | null
+  requireLinkedInvoice?: boolean
 }
 
 export type MeterBillingChecklistStatus = 'not_read' | 'photo_ready' | 'needs_retake' | 'no_bill' | 'invoice_created' | 'paid'
@@ -66,6 +67,7 @@ export function buildMonthlyBillingChecklist({
   campers = [],
   submissions = [],
   invoices = [],
+  requireLinkedInvoice = false,
 }: MeterBillingChecklistInput) {
   const safeLots = lots || []
   const safeCampers = campers || []
@@ -102,7 +104,7 @@ export function buildMonthlyBillingChecklist({
     const linkedInvoice = latestSubmission?.invoice_id
       ? safeInvoices.find((invoice) => invoice.id === latestSubmission.invoice_id) || null
       : null
-    const invoice = linkedInvoice || siteInvoices[0] || null
+    const invoice = linkedInvoice || (requireLinkedInvoice ? null : siteInvoices[0] || null)
     const reading = [latestSubmission?.reviewed_reading, latestSubmission?.submitted_reading, latestSubmission?.detected_reading]
       .find((value) => value !== null && value !== undefined && Number.isFinite(Number(value)) && Number(value) > 0)
     let noUsage = false
@@ -115,7 +117,7 @@ export function buildMonthlyBillingChecklist({
     let status: MeterBillingChecklistStatus = 'not_read'
     if (noUsage) status = 'no_bill'
     else if (invoice?.status === 'paid') status = 'paid'
-    else if (invoice || latestSubmission?.invoice_id || latestSubmission?.status === 'used') status = 'invoice_created'
+    else if (invoice || latestSubmission?.invoice_id || (!requireLinkedInvoice && latestSubmission?.status === 'used')) status = 'invoice_created'
     else if (latestSubmission?.status === 'retake' || (latestSubmission && reading === undefined)) status = 'needs_retake'
     else if (latestSubmission && reading !== undefined) status = 'photo_ready'
 

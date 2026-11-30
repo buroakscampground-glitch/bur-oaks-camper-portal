@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { buildMonthlyBillingChecklist } from '../lib/meter-billing-checklist.ts'
+import { meterBillingMonthLabel, meterRoundPhotoPrefix, parseMeterReadingRound, validMeterBillingMonth } from '../lib/meter-reading-round.ts'
 
 test('monthly billing checklist groups shared profiles by lot and advances billing statuses', () => {
   const result = buildMonthlyBillingChecklist({
@@ -83,4 +84,31 @@ test('monthly billing checklist prefers the invoice explicitly linked to the lat
   assert.equal(result.entries[0]?.invoice_id, 'linked-invoice')
   assert.equal(result.entries[0]?.status, 'paid')
   assert.equal(result.entries[0]?.paid_at, '2026-10-03T10:00:00Z')
+})
+
+test('an explicit round never counts an earlier paid invoice as work completed in the new round', () => {
+  const input = {
+    campers: [{ id: 'camper-12', lot_number: '12', role: 'camper', active: true }],
+    invoices: [{ id: 'prior-invoice', camper_id: 'camper-12', status: 'paid' }],
+    requireLinkedInvoice: true,
+  }
+  assert.equal(buildMonthlyBillingChecklist(input).entries[0].status, 'not_read')
+  const newPhoto = { id: 'november-round-photo', lot_number: '12', status: 'pending', detected_reading: 2200 }
+  assert.equal(buildMonthlyBillingChecklist({ ...input, submissions: [newPhoto] }).entries[0].status, 'photo_ready')
+  const linked = { id: 'new-invoice', camper_id: 'camper-12', status: 'paid' }
+  assert.equal(buildMonthlyBillingChecklist({
+    ...input, invoices: [...input.invoices, linked], submissions: [{ ...newPhoto, status: 'used', invoice_id: linked.id }],
+  }).entries[0].status, 'paid')
+})
+
+test('a round keeps its own identity and billing month across a calendar boundary', () => {
+  const round = parseMeterReadingRound(JSON.stringify({
+    id: 'c2b97fa8-b1f7-4475-bcb7-f06e4683e750',
+    billingMonth: '2026-11',
+    startedAt: '2026-11-30T16:00:00.000Z',
+  }))
+  assert.equal(meterBillingMonthLabel(round.billingMonth), 'November 2026')
+  assert.equal(meterRoundPhotoPrefix(round), 'reading-rounds/c2b97fa8-b1f7-4475-bcb7-f06e4683e750/')
+  assert.equal(validMeterBillingMonth('2026-00'), false)
+  assert.throws(() => parseMeterReadingRound(JSON.stringify({ ...round, id: '%', billingMonth: '2026-12' })))
 })

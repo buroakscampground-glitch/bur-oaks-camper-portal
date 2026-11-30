@@ -12,6 +12,8 @@ import { recognizeMeterWithVision } from '../../../lib/meter-vision'
 import { checkRateLimit } from '../../../lib/rate-limit'
 import { getAuthenticatedContext } from '../../../lib/server-auth'
 import { reportOperationalFailure, supportReferenceMessage } from '../../../lib/operational-errors'
+import { centralDate } from '../../../lib/celebration-dates'
+import { activeMeterRoundKey, meterRoundPhotoPrefix, parseMeterReadingRound, validMeterBillingMonth, type MeterReadingRound } from '../../../lib/meter-reading-round'
 
 export const runtime = 'nodejs'
 export const maxDuration = 60
@@ -53,6 +55,47 @@ function requestedMonthStart(value: string | null) {
 
 function staffRole(context: Awaited<ReturnType<typeof getAuthenticatedContext>>) {
   return String(context?.camper?.role || '').trim().toLowerCase()
+}
+
+async function activeMeterRound(context: AuthenticatedContext) {
+  const { data, error } = await context.admin
+    .from('app_settings').select('value').eq('key', activeMeterRoundKey).maybeSingle()
+  if (error) throw error
+  return { value: data?.value ?? null, round: data ? parseMeterReadingRound(data.value) : null }
+}
+
+export async function PUT(request: Request) {
+  const context = await getAuthenticatedContext(request)
+  if (!context || staffRole(context) !== 'admin') {
+    return NextResponse.json({ error: 'Admin access is required.' }, { status: 403 })
+  }
+
+  const body = requestObject(await request.json().catch(() => ({})))
+  const billingMonth = body.billingMonth
+  if (!validMeterBillingMonth(billingMonth)) {
+    return NextResponse.json({ error: 'Choose a valid billing month.' }, { status: 400 })
+  }
+
+  try {
+    const active = await activeMeterRound(context)
+    if (active.round?.billingMonth === billingMonth) return NextResponse.json({ round: active.round })
+    if ((body.expectedRoundId ?? null) !== (active.round?.id ?? null)) {
+      return NextResponse.json({ error: 'The active round changed. Refresh before starting another round.' }, { status: 409 })
+    }
+    const round: MeterReadingRound = { id: crypto.randomUUID(), billingMonth, startedAt: new Date().toISOString() }
+    const fields = { value: JSON.stringify(round), updated_at: round.startedAt, updated_by: context.user.email }
+    const saved = active.value === null
+      ? await context.admin.from('app_settings').insert({ key: activeMeterRoundKey, description: 'Active campground meter reading round', ...fields }).select('key').single()
+      : await context.admin.from('app_settings').update(fields).eq('key', activeMeterRoundKey).eq('value', active.value).select('key').maybeSingle()
+    if (saved.error?.code === '23505' || !saved.data && !saved.error) {
+      return NextResponse.json({ error: 'The active round changed. Refresh before starting another round.' }, { status: 409 })
+    }
+    if (saved.error) throw saved.error
+    return NextResponse.json({ round })
+  } catch (error) {
+    const requestId = reportOperationalFailure(request, { operation: 'meter-round-start', actorRole: 'admin' }, error)
+    return NextResponse.json({ error: supportReferenceMessage('The meter round could not be started.', requestId) }, { status: 500 })
+  }
 }
 
 function safePhotoType(bytes: ArrayBuffer) {
@@ -112,53 +155,80 @@ export async function GET(request: Request) {
   }
 
   const url = new URL(request.url)
-  if (url.searchParams.get('checklist') === '1') {
+  const checklistRequested = url.searchParams.get('checklist') === '1'
+  const sitesRequested = url.searchParams.get('sites') === '1'
+  const roundQueueRequested = url.searchParams.get('roundQueue') === '1' && role === 'admin'
+  let round: MeterReadingRound | null = null
+  if (sitesRequested || checklistRequested || roundQueueRequested) {
+    try {
+      round = (await activeMeterRound(context)).round
+    } catch (error) {
+      const requestId = reportOperationalFailure(request, { operation: 'meter-round-load', actorRole: role }, error)
+      return NextResponse.json({ error: supportReferenceMessage('The meter route could not be verified.', requestId) }, { status: 500 })
+    }
+  }
+  if (checklistRequested) {
     if (role !== 'admin') {
       return NextResponse.json({ error: 'Admin access is required.' }, { status: 403 })
     }
 
-    const monthStart = requestedMonthStart(url.searchParams.get('month'))
-    const [{ data: lots }, { data: campers }, { data: submissions }, { data: invoices }] = await Promise.all([
+    const requestedMonth = url.searchParams.get('month')
+    const checklistRound = requestedMonth && requestedMonth !== round?.billingMonth ? null : round
+    const monthStart = requestedMonthStart(checklistRound?.billingMonth ?? requestedMonth)
+    const nextMonth = new Date(monthStart)
+    nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1)
+    const submissionsQuery = context.admin
+      .from('meter_reading_submissions')
+      .select('id,camper_id,lot_number,status,detected_reading,submitted_reading,reviewed_reading,captured_at,invoice_id,ocr_text')
+      .neq('status', 'cancelled')
+      .order('captured_at', { ascending: false })
+    const [lotsResult, campersResult, submissionsResult] = await Promise.all([
       context.admin.from('lots').select('lot_number,meter_number,camper_id'),
       context.admin.from('campers').select('id,first_name,last_name,lot_number,role,active'),
-      context.admin
-        .from('meter_reading_submissions')
-        .select('id,camper_id,lot_number,status,detected_reading,submitted_reading,reviewed_reading,captured_at,invoice_id,ocr_text')
-        .gte('captured_at', monthStart)
-        .neq('status', 'cancelled')
-        .order('captured_at', { ascending: false }),
-      context.admin
-        .from('invoices')
-        .select('id,camper_id,status,created_at,paid_at,invoice_type')
-        .gte('created_at', monthStart)
-        .ilike('invoice_type', '%Electric%')
-        .order('created_at', { ascending: false }),
+      checklistRound
+        ? submissionsQuery.like('photo_path', `${meterRoundPhotoPrefix(checklistRound)}%`)
+        : submissionsQuery.gte('captured_at', monthStart).lt('captured_at', nextMonth.toISOString()),
     ])
+    const submissions = submissionsResult.data || []
+    const invoiceIds = [...new Set(submissions.map((submission) => submission.invoice_id).filter(Boolean))]
+    const invoicesQuery = context.admin.from('invoices').select('id,camper_id,status,created_at,paid_at,invoice_type')
+    const invoicesResult = checklistRound
+      ? invoiceIds.length ? await invoicesQuery.in('id', invoiceIds) : { data: [], error: null }
+      : await invoicesQuery.gte('created_at', monthStart).lt('created_at', nextMonth.toISOString()).ilike('invoice_type', '%Electric%')
+    if (lotsResult.error || campersResult.error || submissionsResult.error || invoicesResult.error) {
+      return NextResponse.json({ error: 'The meter billing checklist could not be verified.' }, { status: 500 })
+    }
 
     const { entries, counts } = buildMonthlyBillingChecklist({
-      lots: (lots || []) as MeterBillingLot[],
-      campers: (campers || []) as MeterBillingCamper[],
-      submissions: (submissions || []) as MeterBillingSubmission[],
-      invoices: (invoices || []) as MeterBillingInvoice[],
+      lots: (lotsResult.data || []) as MeterBillingLot[],
+      campers: (campersResult.data || []) as MeterBillingCamper[],
+      submissions: submissions as MeterBillingSubmission[],
+      invoices: (invoicesResult.data || []) as MeterBillingInvoice[],
+      requireLinkedInvoice: Boolean(checklistRound),
     })
 
-    return NextResponse.json({ entries, counts, monthStart })
+    return NextResponse.json({ entries, counts, monthStart, round: checklistRound })
   }
 
-  if (url.searchParams.get('sites') === '1') {
-    const [{ data: lots }, { data: campers }, { data: capturedRows }] = await Promise.all([
+  if (sitesRequested) {
+    const captureQuery = context.admin
+      .from('meter_reading_submissions')
+      .select('id,lot_number,status,detected_reading,submitted_reading,reviewed_reading,captured_at,captured_by_email')
+      .neq('status', 'cancelled')
+      .order('captured_at', { ascending: false })
+    const [lotsResult, campersResult, capturesResult] = await Promise.all([
       context.admin.from('lots').select('lot_number,meter_number,camper_id'),
       context.admin.from('campers').select('id,lot_number,role,active'),
-      context.admin
-        .from('meter_reading_submissions')
-        .select('id,lot_number,status,detected_reading,submitted_reading,reviewed_reading,captured_at,captured_by_email')
-        .gte('captured_at', currentMonthStart())
-        .neq('status', 'cancelled')
-        .order('captured_at', { ascending: false }),
+      round
+        ? captureQuery.like('photo_path', `${meterRoundPhotoPrefix(round)}%`)
+        : captureQuery.gte('captured_at', currentMonthStart()),
     ])
-    const typedLots = (lots || []) as MeterLotRow[]
-    const typedCampers = (campers || []) as MeterCamperRow[]
-    const typedCapturedRows = (capturedRows || []) as MeterSubmissionRow[]
+    if (lotsResult.error || campersResult.error || capturesResult.error) {
+      return NextResponse.json({ error: 'The meter route could not be verified.' }, { status: 500 })
+    }
+    const typedLots = (lotsResult.data || []) as MeterLotRow[]
+    const typedCampers = (campersResult.data || []) as MeterCamperRow[]
+    const typedCapturedRows = (capturesResult.data || []) as MeterSubmissionRow[]
     const capturedByLot = new Map<string, MeterSubmissionRow>()
     for (const row of typedCapturedRows) {
       const key = normalizeLotKey(row.lot_number)
@@ -177,7 +247,7 @@ export async function GET(request: Request) {
     const sites = [...siteMap.values()].sort((a, b) =>
       displayLotNumber(a.lot_number).localeCompare(displayLotNumber(b.lot_number), undefined, { numeric: true })
     )
-    return NextResponse.json({ sites, monthStart: currentMonthStart() })
+    return NextResponse.json({ sites, monthStart: currentMonthStart(), round })
   }
 
   const id = String(url.searchParams.get('id') || '').trim()
@@ -192,6 +262,7 @@ export async function GET(request: Request) {
   }
   else if (role === 'maintenance') query = query.eq('captured_by', context.user.id).limit(100)
   else query = query.in('status', ['pending', 'ready', 'retake']).limit(200)
+  if (!id && roundQueueRequested && round) query = query.like('photo_path', `${meterRoundPhotoPrefix(round)}%`)
 
   const { data, error } = await query
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
@@ -250,6 +321,7 @@ export async function POST(request: Request) {
 
   const lotNumber = String(form.get('lotNumber') || '').trim()
   const routeMode = String(form.get('routeMode') || '') === '1'
+  const expectedRoundId = String(form.get('readingRound') || '')
   const submittedText = String(form.get('reading') || '').trim()
   const submittedReading = submittedText ? Number(submittedText) : null
   if (!normalizeLotKey(lotNumber)) return NextResponse.json({ error: 'Choose the meter site first.' }, { status: 400 })
@@ -260,21 +332,40 @@ export async function POST(request: Request) {
   const { lot, camper, knownLotNumbers } = await findSiteCamper(context, lotNumber)
   if (!camper) return NextResponse.json({ error: `No active camper billing record was found for Lot ${lotNumber}.` }, { status: 404 })
 
-  if (routeMode) {
-    const { data: currentMonthRows } = await context.admin
+  let round: MeterReadingRound | null
+  let captureSlot = 'first'
+  try {
+    round = (await activeMeterRound(context)).round
+  } catch (error) {
+    const requestId = reportOperationalFailure(request, { operation: 'meter-round-verify', actorRole: role }, error)
+    return NextResponse.json({ error: supportReferenceMessage('The meter round could not be verified.', requestId) }, { status: 500 })
+  }
+  if (expectedRoundId !== (round?.id ?? '')) {
+    return NextResponse.json({ error: 'The active meter round changed. Reopen Meter Readings and resubmit the photo.' }, { status: 409 })
+  }
+
+  if (routeMode || round) {
+    const captureQuery = context.admin
       .from('meter_reading_submissions')
-      .select('id,lot_number,status,captured_at')
-      .gte('captured_at', currentMonthStart())
-      .not('status', 'in', '(cancelled,retake)')
+      .select('id,lot_number,status,detected_reading,submitted_reading,reviewed_reading,captured_at')
       .order('captured_at', { ascending: false })
-    const existing = ((currentMonthRows || []) as MeterSubmissionRow[]).find((row) => normalizeLotKey(row.lot_number) === normalizeLotKey(lotNumber))
+    const { data, error } = await (round
+      ? captureQuery.like('photo_path', `${meterRoundPhotoPrefix(round)}%`)
+      : captureQuery.gte('captured_at', currentMonthStart()))
+    if (error) {
+      return NextResponse.json({ error: 'Could not verify whether this site already has a photo. Try again.' }, { status: 500 })
+    }
+    const sitePhotos = ((data || []) as MeterSubmissionRow[]).filter((row) => normalizeLotKey(row.lot_number) === normalizeLotKey(lotNumber))
+    const existing = sitePhotos.find((row) => !['cancelled', 'retake'].includes(String(row.status)))
     if (existing) {
       return NextResponse.json({
-        error: `Lot ${lotNumber} already has a meter photo for this month.`,
+        error: `Lot ${lotNumber} already has a meter photo for this round.`,
         alreadyCaptured: true,
         submissionId: existing.id,
+        submission: existing,
       }, { status: 409 })
     }
+    captureSlot = sitePhotos[0]?.id ?? 'first'
   }
 
   if (recognition.reading === null) {
@@ -310,11 +401,17 @@ export async function POST(request: Request) {
   }
 
   const meterNumber = String(lot?.meter_number || '').trim() || null
-  const photoPath = `${normalizeLotKey(lotNumber)}/${Date.now()}-${crypto.randomUUID()}.${photoType.extension}`
+  // One object per lot and capture slot makes simultaneous saves safe.
+  const photoPath = round
+    ? `${meterRoundPhotoPrefix(round)}${normalizeLotKey(lotNumber)}-${captureSlot}`
+    : `${normalizeLotKey(lotNumber)}/${Date.now()}-${crypto.randomUUID()}.${photoType.extension}`
   const { error: uploadError } = await context.admin.storage
     .from('meter-reading-photos')
     .upload(photoPath, bytes, { contentType: photoType.mime, upsert: false })
   if (uploadError) {
+    if (round && (uploadError.name === 'Duplicate' || /already exists|duplicate/i.test(uploadError.message))) {
+      return NextResponse.json({ error: 'A photo for this lot is already being saved. Refresh the route to verify it before trying again.' }, { status: 409 })
+    }
     const requestId = reportOperationalFailure(request, { operation: 'meter-photo-upload', actorRole: role, identifiers: { lotNumber } }, uploadError)
     return NextResponse.json({ error: supportReferenceMessage('The meter photo could not be saved.', requestId), requestId }, { status: 500 })
   }
@@ -473,7 +570,7 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: `This site used ${reviewed - previousReading} kWh. Continue in Electric Billing instead of marking it no usage.` }, { status: 409 })
     }
 
-    const readingDate = String(submission.captured_at || new Date().toISOString()).slice(0, 10)
+    const readingDate = centralDate(new Date(submission.captured_at || Date.now())).iso
     const { data: existingReading, error: existingError } = await context.admin
       .from('electric_readings')
       .select('id,current_reading,kwh_used,invoice_id')

@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation'
 import { AlertTriangle, Camera, CheckCircle2, ChevronRight, ClipboardCheck, Gauge, ListChecks, LoaderCircle, MapPin, RotateCcw, SkipForward, Trash2 } from 'lucide-react'
 import { supabase } from '../../../../lib/supabase'
 import { displayLotNumber, normalizeLotKey } from '../../../../lib/meter-reading'
+import { meterBillingMonthLabel, type MeterReadingRound } from '../../../../lib/meter-reading-round'
 
 type CapturedReading = {
   id: string
@@ -83,16 +84,12 @@ function MeterReadingCapture() {
   const [complete, setComplete] = useState(false)
   const [summaryOpen, setSummaryOpen] = useState(false)
   const [skippedLots, setSkippedLots] = useState<string[]>([])
+  const [round, setRound] = useState<MeterReadingRound | null>(null)
 
-  const skippedKey = `bur-oaks-meter-route-skipped-${monthKey()}`
+  const skippedKey = `bur-oaks-meter-route-skipped-${round?.id ?? monthKey()}`
+  const roundLabel = round ? meterBillingMonthLabel(round.billingMonth) : 'This calendar month'
 
   useEffect(() => {
-    try {
-      setSkippedLots(JSON.parse(window.localStorage.getItem(skippedKey) || '[]'))
-    } catch {
-      setSkippedLots([])
-    }
-
     async function loadSites() {
       setLoading(true)
       setLoadError('')
@@ -103,10 +100,12 @@ function MeterReadingCapture() {
         if (!response.ok || !Array.isArray(result.sites)) throw new Error(result.error || 'Meter route unavailable.')
         const loadedSites: Site[] = result.sites
         setSites(loadedSites)
+        setRound(result.round ?? null)
         const scannedLot = new URLSearchParams(window.location.search).get('lot') || ''
         const storedSkipped: string[] = (() => {
-          try { return JSON.parse(window.localStorage.getItem(skippedKey) || '[]') } catch { return [] }
+          try { return JSON.parse(window.localStorage.getItem(`bur-oaks-meter-route-skipped-${result.round?.id ?? monthKey()}`) || '[]') } catch { return [] }
         })()
+        setSkippedLots(storedSkipped)
         const firstOpen = loadedSites.find((site) => !completedSite(site) && !storedSkipped.includes(normalizeLotKey(site.lot_number)))
           || loadedSites.find((site) => !completedSite(site))
         setLotNumber(scannedLot || firstOpen?.lot_number || '')
@@ -166,6 +165,7 @@ function MeterReadingCapture() {
     form.append('lotNumber', selectedLot)
     form.append('photo', file)
     if (routeMode) form.append('routeMode', '1')
+    if (round) form.append('readingRound', round.id)
     const token = await authToken()
     const controller = new AbortController()
     const timeout = window.setTimeout(() => controller.abort(), 30_000)
@@ -192,8 +192,11 @@ function MeterReadingCapture() {
 
     if (!response.ok) {
       if (result.alreadyCaptured && routeMode) {
-        setMessage(`Lot ${selectedLot} was already completed. Moving to the next meter.`)
-        window.setTimeout(() => advanceRoute(selectedLot), 900)
+        const updatedSites = sites.map((site) => normalizeLotKey(site.lot_number) === normalizeLotKey(selectedLot)
+          ? { ...site, captured: result.submission } : site)
+        setSites(updatedSites)
+        setMessage(`This round already has a saved photo for Lot ${selectedLot}. Moving to the next meter.`)
+        window.setTimeout(() => advanceRoute(selectedLot, skippedLots, updatedSites), 900)
         return
       }
       setMessage(result.error || 'Unable to submit this meter photo. Retake it and try again.')
@@ -270,7 +273,7 @@ function MeterReadingCapture() {
   }
 
   if (loading) {
-    return <main className="meter-field-page"><div className="meter-route-loading"><LoaderCircle className="meter-spin" /><strong>Loading this month’s meter route…</strong></div></main>
+    return <main className="meter-field-page"><div className="meter-route-loading"><LoaderCircle className="meter-spin" /><strong>Loading the meter route…</strong></div></main>
   }
 
   if (loadError) return <main className="portal-loading" role="alert"><AlertTriangle aria-hidden="true" /><h1>Meter route is temporarily unavailable</h1><p>{loadError}</p><button className="portal-loading-retry" type="button" onClick={() => window.location.reload()}>Try again</button></main>
@@ -279,7 +282,7 @@ function MeterReadingCapture() {
     return (
       <main className="meter-field-page">
         <section className="meter-route-summary">
-          <span><ClipboardCheck size={22} /> DONE FOR NOW — OFFICE SUMMARY</span>
+          <span><ClipboardCheck size={22} /> {roundLabel} · Office summary</span>
           <h1>{completedCount} of {sites.length} meters captured</h1>
           <p>Every completed photo is already waiting in Electric Billing. This summary does not create or send an invoice.</p>
           <div className="meter-route-summary-counts">
@@ -307,7 +310,8 @@ function MeterReadingCapture() {
         <p>{adminMode ? 'Choose the lot, photograph the meter, and send it to the same office review queue.' : 'Keep both the meter digits and the Bur Oaks QR/lot label in the picture. The app verifies the lot, reads the number, saves it, and advances automatically.'}</p>
       </header>
 
-      {routeMode && <section className="meter-route-progress"><div><small>THIS MONTH</small><strong>{completedCount} of {sites.length} captured</strong></div><span><i style={{ width: `${sites.length ? (completedCount / sites.length) * 100 : 0}%` }} /></span><button type="button" onClick={() => setSummaryOpen(true)}>Done for Now — Send to Office</button></section>}
+      {routeMode && <section className="meter-route-progress"><div><small>{roundLabel}</small><strong>{completedCount} of {sites.length} captured</strong></div><span><i style={{ width: `${sites.length ? (completedCount / sites.length) * 100 : 0}%` }} /></span><button type="button" onClick={() => setSummaryOpen(true)}>Done for Now — Send to Office</button></section>}
+      {adminMode && round && <p className="meter-field-message">Billing round · {roundLabel}</p>}
 
       <section className="meter-field-card">
         {complete ? (

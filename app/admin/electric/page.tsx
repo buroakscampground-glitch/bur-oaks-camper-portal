@@ -9,6 +9,8 @@ import { createInvoiceBundle, formatCreditMoney } from '../../../lib/account-cre
 import { invoiceTextSummary, notifyInvoiceCreated } from '../../../lib/client-invoice-texts'
 import { defaultCampgroundBillingSettings, loadCampgroundBillingSettings } from '../../../lib/campground-settings'
 import { buildMonthlyBillingChecklist } from '../../../lib/meter-billing-checklist'
+import { centralDate } from '../../../lib/celebration-dates'
+import { activeMeterRoundKey, meterBillingMonthLabel, validMeterBillingMonth, type MeterReadingRound } from '../../../lib/meter-reading-round'
 import {
   campgroundAverageUsage,
   compareElectricUsage,
@@ -27,6 +29,10 @@ export default function AdminElectricPage() {
   const [checklistCounts, setChecklistCounts] = useState<Record<string, number>>({})
   const [checklistFilter, setChecklistFilter] = useState('all')
   const [checklistMonth, setChecklistMonth] = useState('')
+  const [activeRound, setActiveRound] = useState<MeterReadingRound | null>(null)
+  const [roundMonth, setRoundMonth] = useState(() => centralDate().iso.slice(0, 7))
+  const [roundStarting, setRoundStarting] = useState(false)
+  const [roundMessage, setRoundMessage] = useState('')
   const [camperId, setCamperId] = useState('')
   const [previousReading, setPreviousReading] = useState('')
   const [currentReading, setCurrentReading] = useState('')
@@ -151,7 +157,7 @@ export default function AdminElectricPage() {
       setCamperId(selectedId)
       setPreviousReading(latest ? String(latest.current_reading) : '')
       setCurrentReading(String(draft.reviewed_reading ?? draft.submitted_reading ?? draft.detected_reading ?? ''))
-      setReadingDate(String(draft.captured_at || '').slice(0, 10) || today)
+      setReadingDate(draft.captured_at ? centralDate(new Date(draft.captured_at)).iso : today)
       setDueDate(today)
       setMessage(`Meter photo for Lot ${draft.lot_number} loaded. Review the photo, reading, usage, and other charges before creating the invoice.`)
       window.setTimeout(() => currentReadingRef.current?.focus(), 100)
@@ -231,7 +237,7 @@ export default function AdminElectricPage() {
     const { data: sessionData } = await supabase.auth.getSession()
     const token = sessionData.session?.access_token
     if (!token) return false
-    const response = await fetch('/api/meter-readings', { headers: { Authorization: `Bearer ${token}` } })
+    const response = await fetch('/api/meter-readings?roundQueue=1', { headers: { Authorization: `Bearer ${token}` } })
     const result = await response.json().catch(() => ({}))
     if (response.ok) {
       setMeterSubmissions((result.submissions || []).filter((item: any) => item.status !== 'retake' && !item.invoice_id))
@@ -250,11 +256,15 @@ export default function AdminElectricPage() {
       setBillingChecklist(result.entries || [])
       setChecklistCounts(result.counts || {})
       setChecklistMonth(result.monthStart || '')
+      setActiveRound(result.round ?? null)
       return true
     }
 
     // Admin accounts can have more than one campground profile. In that case,
     // use the signed-in admin's normal RLS access instead of leaving the tracker empty.
+    if (response.status !== 403) return false
+    const setting = await supabase.from('app_settings').select('value').eq('key', activeMeterRoundKey).maybeSingle()
+    if (setting.error || setting.data) return false
     const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString()
     const [lotsResult, campersResult, submissionsResult, invoicesResult] = await Promise.all([
       supabase.from('lots').select('lot_number,meter_number,camper_id'),
@@ -282,7 +292,42 @@ export default function AdminElectricPage() {
     setBillingChecklist(fallback.entries)
     setChecklistCounts(fallback.counts)
     setChecklistMonth(monthStart)
+    setActiveRound(null)
     return true
+  }
+
+  async function startMeterRound() {
+    if (!validMeterBillingMonth(roundMonth) || roundMonth === activeRound?.billingMonth) return
+    const label = meterBillingMonthLabel(roundMonth)
+    if (!window.confirm(`Start a new meter reading round for ${label}? The crew and the office will switch to this round.`)) return
+    setRoundStarting(true)
+    setRoundMessage('')
+    try {
+      const { data } = await supabase.auth.getSession()
+      const token = data.session?.access_token
+      if (!token) throw new Error('Your office session expired. Sign in and try again.')
+      const response = await fetch('/api/meter-readings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ billingMonth: roundMonth, expectedRoundId: activeRound?.id ?? null }),
+      })
+      const result = await response.json()
+      if (!response.ok || !result.round) throw new Error(result.error || 'The meter round could not be confirmed.')
+      setActiveRound(result.round)
+      setMeterSubmissions([])
+      setBillingChecklist([])
+      setChecklistCounts({})
+      setChecklistMonth(`${result.round.billingMonth}-01`)
+      setChecklistFilter('all')
+      const refreshed = await Promise.allSettled([loadMeterSubmissions(), loadBillingChecklist()])
+      setRoundMessage(refreshed.every((item) => item.status === 'fulfilled' && item.value)
+        ? `${label} is ready for meter readings.`
+        : `${label} was started. Refresh this page to load the round’s progress.`)
+    } catch (error) {
+      setRoundMessage(error instanceof Error ? error.message : 'The meter round could not be confirmed. Refresh before retrying.')
+    } finally {
+      setRoundStarting(false)
+    }
   }
 
   function draftReading(draft: any) {
@@ -922,9 +967,17 @@ const billingReviewComplete = waterTrashReviewed && additionalChargesReviewed
               <div>
                 <small>MONTHLY BILLING CHECKLIST</small>
                 <h2>{completedCount} of {billingChecklist.length} sites completed</h2>
-                <p>{checklistMonth ? new Date(`${checklistMonth.slice(0, 10)}T12:00:00`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) : 'Current month'} · Updates automatically</p>
+                <p>{checklistMonth ? meterBillingMonthLabel(checklistMonth.slice(0, 7)) : 'Current month'} · {activeRound ? 'Active reading round' : 'Calendar-month history'}</p>
               </div>
             </header>
+
+            <div className="electric-month-closeout">
+              <label>Billing month <input type="month" value={roundMonth} disabled={saving || roundStarting} onChange={(event) => setRoundMonth(event.target.value)} /></label>
+              <button type="button" disabled={saving || roundStarting || Boolean(meterDraft) || !validMeterBillingMonth(roundMonth) || roundMonth === activeRound?.billingMonth} onClick={startMeterRound}>
+                {roundStarting ? 'Starting…' : 'Start reading round'}
+              </button>
+              {roundMessage && <p role="status">{roundMessage}</p>}
+            </div>
 
             <div className={`electric-month-closeout ${remainingCount === 0 && billingChecklist.length ? 'ready' : ''}`}>
               <div>
@@ -1028,7 +1081,7 @@ const billingReviewComplete = waterTrashReviewed && additionalChargesReviewed
     if (waitingPhoto) {
       setMeterDraft(waitingPhoto)
       setCurrentReading(draftReading(waitingPhoto))
-      setReadingDate(String(waitingPhoto.captured_at || '').slice(0, 10) || today)
+      setReadingDate(waitingPhoto.captured_at ? centralDate(new Date(waitingPhoto.captured_at)).iso : today)
       setMessage(`Lot ${waitingPhoto.lot_number} photo and reading loaded automatically. Verify the picture and number before creating the invoice.`)
     }
 
