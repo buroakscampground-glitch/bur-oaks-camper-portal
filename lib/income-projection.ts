@@ -151,7 +151,7 @@ function continuingRentPlan(site: ProjectionSite, invoices: ProjectionInvoice[],
     const date = invoice.due_date || ''
     return /^\d{4}-\d{2}-\d{2}$/.test(date) && (recordMonth(date) !== null) &&
       date >= `${year - 2}-01-01` && date < `${year + 1}-01-01` &&
-      (!site.camperSinceDate || date >= normalizeLotRentDueDate(site.camperSinceDate)) &&
+      (!site.camperSinceDate || date.slice(0, 7) >= site.camperSinceDate.slice(0, 7)) &&
       !closedInvoiceStatuses.has(String(invoice.status || '').trim().toLowerCase())
   }).sort((a, b) => String(a.due_date).localeCompare(String(b.due_date)))
   const principal = (invoice: ProjectionInvoice) => Math.round(100 * (Number(invoice.subtotal) ||
@@ -172,15 +172,31 @@ function continuingRentPlan(site: ProjectionSite, invoices: ProjectionInvoice[],
     ? matching.filter((bill) => bill.due_date! >= `${renewalMonth}-01` && bill.due_date! < addMonthsToDate(`${renewalMonth}-01`, 12)) : []
   const signedComplete = signed.length === breakdown.count && phases(signed).size === 1
   const matchingPhase = phases(matching)
-  const assumedTiming = !signedComplete && matchingPhase.size !== 1
+  const prior = history.filter((invoice) => invoice.due_date?.startsWith(`${year - 1}-`))
+  const priorPhase = phases(prior)
+  const continuingPrior = !signedComplete && priorPhase.size === 1
+  const priorMatchesRate = continuingPrior && prior.some((invoice) => amounts.has(principal(invoice)))
+  const assumedTiming = !signedComplete && (continuingPrior ? !priorMatchesRate : priorPhase.size > 1 || matchingPhase.size !== 1)
   const fallback = normalizeLotRentDueDate(renewal?.contract_end_date || site.camperSinceDate || `${year}-01-01`)
   const anchor = signedComplete ? Number(recordMonth(signed[0].due_date)) % spacing
-    : matchingPhase.size === 1 ? [...matchingPhase][0] : Number(recordMonth(fallback)) % spacing
-  const start = site.camperSinceDate ? normalizeLotRentDueDate(site.camperSinceDate) : ''
-  const installments = breakdown.payments.map((payment, index) => ({
-    dueDate: `${year}-${String(anchor + index * spacing + 1).padStart(2, '0')}-01`, amount: payment.amount,
-  })).filter((payment) => (!start || payment.dueDate >= start) && (end === null || payment.dueDate <= end))
+    : continuingPrior ? [...priorPhase][0] : matchingPhase.size === 1 ? [...matchingPhase][0] : Number(recordMonth(fallback)) % spacing
+  const basis = signedComplete ? signed : continuingPrior ? prior : matchingPhase.size === 1 ? matching : []
+  const datesByMonth = new Map(basis.map((invoice) => [recordMonth(invoice.due_date), String(invoice.due_date)]))
+  const anchorDate = basis[0]?.due_date
+  const firstMonth = site.camperSinceDate?.slice(0, 7)
+  const firstRecordedDueDate = firstMonth ? basis.find((invoice) => invoice.due_date?.startsWith(firstMonth))?.due_date : null
+  const start = firstRecordedDueDate || (site.camperSinceDate ? normalizeLotRentDueDate(site.camperSinceDate) : '')
+  const installments = breakdown.payments.map((payment, index) => {
+    const month = anchor + index * spacing
+    const recorded = datesByMonth.get(month)
+    const dueDate = recorded ? addYearsToDate(recorded, year - Number(recorded.slice(0, 4)))
+      : anchorDate ? addMonthsToDate(anchorDate, (year - Number(anchorDate.slice(0, 4))) * 12 + month - Number(recordMonth(anchorDate)))
+      : `${year}-${String(month + 1).padStart(2, '0')}-01`
+    return { dueDate, amount: payment.amount }
+  }).filter((payment) => (!start || payment.dueDate >= start) && (end === null || payment.dueDate <= end))
   const review = assumedRate ? 'Annual rate missing. Budget uses $1,500.'
+    : continuingPrior && !priorMatchesRate ? 'The budget keeps the recorded prior-year payment month. Confirm the other installments against the saved plan.'
+    : priorPhase.size > 1 && !signedComplete ? 'Prior bills fall into conflicting payment months. Verify the saved plan before using estimated dates.'
     : assumedTiming ? 'Budget uses the lease or move-in anniversary because the installment months need confirmation.'
     : !rate ? 'Budget annualizes recurring billed installments.' : null
   return { installments, assumedTiming, review }

@@ -228,6 +228,28 @@ test('continuing forecast honors saved installments, recorded departures, and a 
   assert.equal(result.months[11].continuingLotRent, 0)
 })
 
+test('a prior-year rent month survives a rate change and keeps the recorded due day', () => {
+  const result = buildIncomeProjection({
+    sites: [
+      { lotNumber: '1', camperIds: ['stay'], annualLotRent: 1600, rentPaymentPlan: 'quarterly', camperSinceDate: '2026-10-16' },
+      { lotNumber: '2', camperIds: ['leave'], annualLotRent: 1500, rentPaymentPlan: 'semiannual' },
+    ],
+    renewals: [
+      { camper_id: 'stay', lot_number: '1', contract_end_date: '2027-11-01' },
+      { camper_id: 'leave', lot_number: '2', contract_end_date: '2027-04-10', status: 'Camper Leaving' },
+    ],
+    invoices: [
+      { camper_id: 'stay', invoice_type: 'Lot Rent', due_date: '2026-10-14', total_due: 375, status: 'paid' },
+      { camper_id: 'leave', invoice_type: 'Lot Rent', due_date: '2026-10-14', total_due: 750, status: 'paid' },
+    ],
+    readings: [], associationFee: 0, fallbackAssociationMonth: 0, projectionYear: 2027, lotRentTiming: 'continuing',
+  })
+
+  assert.equal(result.annualContinuingRent, 1600)
+  assert.deepEqual(result.months.filter((month) => month.continuingLotRent > 0).map((month) => month.label), ['January', 'April', 'July', 'October'])
+  assert.equal(result.annualAssumedTimingRent, 1600)
+})
+
 test('default lot-rent projection uses real invoice due dates and ignores voided bills', () => {
   const result = buildIncomeProjection({
     sites: [

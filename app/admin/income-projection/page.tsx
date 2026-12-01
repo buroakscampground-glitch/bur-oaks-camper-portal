@@ -315,7 +315,7 @@ export default function AdminIncomeProjectionPage() {
                 <tfoot><tr><td>YEAR TOTAL</td><td>{formatMoney(projection.annualContinuingRent)}</td><td>{formatMoney(projection.annualAssumedTimingRent)}</td><td>{formatMoney(projection.annualPostedRent)}</td></tr></tfoot>
               </table>
             </div>
-            <p className="income-projection-note">The budget carries saved payment plans through routine renewals. A recorded departure or lease cancellation ends the forecast for that camper. Posted rent tracks actual invoices.</p>
+            <p className="income-projection-note">The budget carries prior-year payment months forward on the saved plan. Signed renewals use their posted schedule. Posted rent tracks actual invoices.</p>
             {projection.continuingRentReview.length > 0 && (
               <details className="income-projection-rent-review">
                 <summary>{projection.continuingRentReview.length} sites with rate or timing assumptions</summary>
