@@ -49,7 +49,8 @@ import { getSewerPumpOutFeeForLot } from '../../lib/sewer-pump-fees'
 import { isPumpOutWaitingForService } from '../../lib/pump-out-status'
 import { camperMaintenanceStatus, camperPumpOutStatus } from '../../lib/camper-service-status'
 import { getSeasonalTheme } from '../../lib/seasonal-theme'
-import { isInvoiceDueNow, isInvoiceDueNowOrWithinDays, isInvoiceDueWithinDays, isInvoiceOutstanding, totalInvoiceBalance } from '../../lib/invoice-balance'
+import { dueDateTimingBucket, isInvoiceDueNow, isInvoiceDueNowOrWithinDays, isInvoiceDueWithinDays, isInvoiceOutstanding, totalInvoiceBalance } from '../../lib/invoice-balance'
+import type { LotRentScheduleEntry } from '../../lib/camper-lot-rent-schedule'
 import { camperHouseholdName } from '../../lib/camper-household'
 
 const serviceLinks = [
@@ -203,6 +204,7 @@ const emptyBirthdayBoard: BirthdayBoard = {
 export default function CamperPortalPage() {
   const [camper, setCamper] = useState<any>(null)
   const [invoices, setInvoices] = useState<any[]>([])
+  const [rentSchedule, setRentSchedule] = useState<LotRentScheduleEntry[]>([])
   const [authorizedBillingAccounts, setAuthorizedBillingAccounts] = useState<any[]>([])
   const [documents, setDocuments] = useState<any[]>([])
   const [events, setEvents] = useState<any[]>([])
@@ -394,6 +396,7 @@ export default function CamperPortalPage() {
         }
 
         setInvoices(invoiceResult?.invoices || [])
+        setRentSchedule(invoiceResult?.rentSchedule || [])
         setAuthorizedBillingAccounts(authorizedBillingResult?.accounts || [])
         setDocuments(documentResult?.documents || [])
         setMaintenanceTickets(maintenanceResult.data || [])
@@ -816,6 +819,14 @@ export default function CamperPortalPage() {
     .sort((a, b) => String(a.due_date).localeCompare(String(b.due_date)))
   const upcoming30Balance = totalInvoiceBalance(upcoming30Invoices)
   const nextUpcomingBill = upcoming30Invoices[0]
+  const nextScheduledRent = rentSchedule.find((entry) => entry.status === 'scheduled' &&
+    (isInvoiceDueWithinDays({ due_date: entry.dueDate }, 30) || dueDateTimingBucket(entry.dueDate) === 'due-now'))
+  const nextScheduledRentLabel = nextScheduledRent
+    ? `$${nextScheduledRent.amount.toFixed(2)} lot rent due ${formatDate(nextScheduledRent.dueDate)}`
+    : ''
+  const scheduledRentHref = nextScheduledRent
+    ? `/invoices?view=${dueDateTimingBucket(nextScheduledRent.dueDate)}#invoices-due-now`
+    : '/invoices'
   const nextEvent = events[0]
   const newYearsEveEvent = events.find((event) => (
     event.event_date === '2026-12-31' || /new year'?s eve/i.test(String(event.title || ''))
@@ -1279,7 +1290,7 @@ export default function CamperPortalPage() {
 
           <div className="portal-premium-section-title"><h2>Your account</h2><span>Everything in one place</span></div>
           <div className="portal-home-shortcuts portal-premium-account-list">
-            <a href="/invoices"><ReceiptText size={19} /><span><strong>Invoices & payments</strong><small>See lot rent due dates, balances, and receipts</small></span><ChevronRight size={17} /></a>
+            <a href={scheduledRentHref}><ReceiptText size={19} /><span><strong>Invoices & payments</strong><small>{nextScheduledRentLabel || 'See lot rent due dates, balances, and receipts'}</small></span><ChevronRight size={17} /></a>
             <a href="/messages"><MessageCircle size={19} /><span><strong>Office messages</strong><small>{unreadOfficeMessages ? `${unreadOfficeMessages} unread repl${unreadOfficeMessages === 1 ? 'y' : 'ies'}` : 'No unread replies'}</small></span><ChevronRight size={17} /></a>
             <a className="portal-community-home-link" href="/campground-community"><UsersRound size={19} /><span><strong>Campground Messenger</strong><small>Posts, photos, conversations, and replies</small></span><span className="portal-home-community-arrow"><CommunityUnreadBadge syncHomeScreen={false} /><ChevronRight size={17} /></span></a>
             <a href="/maintenance"><Wrench size={19} /><span><strong>Maintenance & services</strong><small>{activeMaintenance.length ? `${activeMaintenance.length} active request${activeMaintenance.length === 1 ? '' : 's'}` : 'Requests, status, and history'}</small></span><ChevronRight size={17} /></a>
@@ -1533,10 +1544,11 @@ export default function CamperPortalPage() {
               <strong>${totalOpenBalance.toFixed(2)}</strong>
               <em>{dueNowInvoices.length ? `${dueNowInvoices.length} invoice${dueNowInvoices.length === 1 ? '' : 's'} due now` : nextOwnedOpenInvoice ? `Nothing due now · next ${formatDate(nextOwnedOpenInvoice.due_date)}` : 'Nothing due'}</em>
             </a>
-            <a href="/invoices" className={upcoming30Invoices.length ? 'attention' : 'good'}>
+            <a href={scheduledRentHref} className={upcoming30Invoices.length || nextScheduledRent ? 'attention' : 'good'}>
               <small>Next 30 days</small>
               <strong>{upcoming30Invoices.length ? `$${upcoming30Balance.toFixed(2)}` : '$0.00'}</strong>
-              <em>{nextUpcomingBill ? `${upcoming30Invoices.length} upcoming · next ${formatDate(nextUpcomingBill.due_date)}` : 'No upcoming bills'}</em>
+              <em>{nextUpcomingBill ? `${upcoming30Invoices.length} upcoming · next ${formatDate(nextUpcomingBill.due_date)}` : 'No upcoming posted invoices'}</em>
+              {nextScheduledRentLabel && <em>{nextScheduledRentLabel}</em>}
             </a>
             <a href="/documents" className={documentsNeedingSignature.length ? 'attention' : 'good'}>
               <small>Documents</small>

@@ -154,6 +154,17 @@ export default function InvoicesPage() {
   const checkoutRef = useRef(false)
 
   useEffect(() => {
+    const view = new URLSearchParams(window.location.search).get('view')
+    const requestedFilter = invoiceFilterOptions.find((option) => option.key === view)
+    if (requestedFilter) setFilter(requestedFilter.key)
+  }, [])
+
+  useEffect(() => {
+    if (loading || window.location.hash !== '#invoices-due-now') return
+    document.getElementById('invoices-due-now')?.scrollIntoView()
+  }, [loading])
+
+  useEffect(() => {
     async function loadAccount() {
       setLoading(true)
       setLoadError('')
@@ -427,6 +438,9 @@ export default function InvoicesPage() {
     scheduledRentByWindow.set(bucket, entries)
   }
   const visibleScheduledRent = scheduledRentByWindow.get(filter) || []
+  const nextScheduledRent = scheduledRentByWindow.get('due-now')?.[0] ||
+    scheduledRentByWindow.get('due-7')?.[0] ||
+    scheduledRentByWindow.get('due-8-30')?.[0]
   const visiblePayableInvoices = visibleInvoices.filter((invoice) => isInvoiceOutstanding(invoice) && invoice.status !== 'processing')
   const filterCopy = invoiceFilterCopy[filter]
 
@@ -565,6 +579,11 @@ export default function InvoicesPage() {
                 Review charges, credits, payments, and due dates for{' '}
                 {billingSiteAccounts.length > 1 ? `Lots ${billingLotLabel}` : `Lot ${camper?.lot_number || '—'}`}.
               </p>
+              {nextScheduledRent && (
+                <p><a className="account-rent-shortcut" href="#invoices-due-now" onClick={() => chooseFilter(dueDateTimingBucket(nextScheduledRent.dueDate, today))}>
+                  <CalendarDays size={17} /> {formatMoney(nextScheduledRent.amount)} lot rent due {formatDate(nextScheduledRent.dueDate)}
+                </a></p>
+              )}
             </div>
             <div className="account-balance-card">
               <span>Amount due now</span>

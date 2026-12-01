@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { todayInCentral } from '../../lib/invoice-balance'
+import type { LotRentScheduleEntry } from '../../lib/camper-lot-rent-schedule'
 
 async function expectNoHorizontalOverflow(page: Page) {
   const dimensions = await page.evaluate(() => ({
@@ -9,7 +10,7 @@ async function expectNoHorizontalOverflow(page: Page) {
   expect(dimensions.document).toBeLessThanOrEqual(dimensions.viewport + 1)
 }
 
-async function installSyntheticCamperSession(page: Page) {
+async function installSyntheticCamperSession(page: Page, rentSchedule: LotRentScheduleEntry[] = []) {
   let simulateReadFailure = true
   const now = Math.floor(Date.now() / 1000)
   const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
@@ -86,7 +87,7 @@ async function installSyntheticCamperSession(page: Page) {
     const payloads: Record<string, object> = {
       '/api/messages': { messages: [] },
       '/api/camper-documents': { documents: [], suggestedSignerName: 'Release Check' },
-      '/api/camper-invoices': { invoices: [], accountCredit: 0, accountCreditDetails: { lotRent: 0, general: 0 } },
+      '/api/camper-invoices': { invoices: [], rentSchedule, accountCredit: 0, accountCreditDetails: { lotRent: 0, general: 0 } },
       '/api/authorized-billing': { accounts: [] },
       '/api/sewer-pump-out': { requests: [], serviceLots: ['TEST'], serviceAccounts: [] },
       '/api/birthdays': { success: true, birthdays: [], officeGreetings: [] },
@@ -769,6 +770,7 @@ test('camper sign-in preserves an authorized billing deep link', async ({ page }
   await page.getByRole('button', { name: 'Sign in' }).click()
   await page.waitForURL((url) => url.pathname === '/invoices' && url.searchParams.get('view') === 'due-7')
   await expect(page.getByRole('heading', { name: 'Your account, all in one place.' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: /Due in 7 days/ })).toHaveAttribute('aria-selected', 'true')
   const rent = page.getByRole('region', { name: 'Upcoming lot rent' })
   await expect(rent.getByText(`Due ${rentDue}`)).toBeVisible()
   await expect(rent.getByText('$750.00 · Scheduled')).toBeVisible()
@@ -786,6 +788,22 @@ test('camper sign-in preserves an authorized billing deep link', async ({ page }
   await page.getByRole('button', { name: 'Select all shown' }).click()
   await expect(page.locator('.account-selection-bar')).toContainText('$34.60')
   await expectNoHorizontalOverflow(page)
+})
+
+test('camper home opens scheduled rent in the matching date window', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'phone-360', 'One phone width covers the camper rent shortcut.')
+  const due = new Date(`${todayInCentral()}T12:00:00Z`)
+  due.setUTCDate(due.getUTCDate() + 13)
+  const session = await installSyntheticCamperSession(page, [
+    { dueDate: due.toISOString().slice(0, 10), amount: 750, invoiceId: null, status: 'scheduled' },
+  ])
+  session.recoverReads()
+  await page.goto('/portal')
+  const link = page.getByRole('link', { name: /Invoices & payments.*\$750\.00 lot rent due/ })
+  await expect(link).toHaveAttribute('href', '/invoices?view=due-8-30#invoices-due-now')
+  await link.click()
+  await expect(page.getByRole('tab', { name: /Due in 8–30/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('region', { name: 'Scheduled lot rent' }).getByText('$750.00')).toBeVisible()
 })
 
 test('signed-out visitors are returned to login with their private destination preserved', async ({ page }, testInfo) => {
