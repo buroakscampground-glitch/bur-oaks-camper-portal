@@ -42,7 +42,7 @@ import {
   type AutoPayPreference,
 } from '../../lib/autopay'
 import InvoiceSmsOptInAlert from '../components/invoice-sms-opt-in-alert'
-import { invoiceTimingBucket, isInvoiceClosed, isInvoiceDueNow, isInvoiceOutstanding, isInvoicePaid, isInvoiceUpcoming, totalInvoiceBalance, type InvoiceTimingBucket } from '../../lib/invoice-balance'
+import { dueDateTimingBucket, invoiceTimingBucket, isInvoiceClosed, isInvoiceDueNow, isInvoiceOutstanding, isInvoicePaid, isInvoiceUpcoming, todayInCentral, totalInvoiceBalance, type InvoiceTimingBucket } from '../../lib/invoice-balance'
 import { achExpectedLabel } from '../../lib/ach-expected-date'
 import { camperInvoiceStatus } from '../../lib/camper-invoice-status'
 import PaymentReviewDialog from '../components/payment-review-dialog'
@@ -409,14 +409,24 @@ export default function InvoicesPage() {
       : calculateAchProcessingFee(selectedPaymentSubtotal)
     : 0
   const selectedChargeTotal = selectedPaymentSubtotal + selectedProcessingFee
+  const today = todayInCentral()
   const groupedInvoices = Object.fromEntries(
     [...invoiceFilterOptions.map((option) => option.key), 'processing'].map((key) => [
       key,
-      invoices.filter((invoice) => invoiceTimingBucket(invoice) === key),
+      invoices.filter((invoice) => invoiceTimingBucket(invoice, today) === key),
     ])
   ) as Record<InvoiceFilter, any[]>
   const processingInvoices = groupedInvoices.processing
   const visibleInvoices = groupedInvoices[filter]
+  const scheduledRentByWindow = new Map<InvoiceFilter, LotRentScheduleEntry[]>()
+  for (const entry of rentSchedule || []) {
+    if (entry.status !== 'scheduled' || entry.dueDate < today) continue
+    const bucket = dueDateTimingBucket(entry.dueDate, today)
+    const entries = scheduledRentByWindow.get(bucket) || []
+    entries.push(entry)
+    scheduledRentByWindow.set(bucket, entries)
+  }
+  const visibleScheduledRent = scheduledRentByWindow.get(filter) || []
   const visiblePayableInvoices = visibleInvoices.filter((invoice) => isInvoiceOutstanding(invoice) && invoice.status !== 'processing')
   const filterCopy = invoiceFilterCopy[filter]
 
@@ -788,10 +798,11 @@ export default function InvoicesPage() {
               <div><span>WHAT DO I OWE?</span><h2>{filterCopy.title}</h2><p>Tap a box to see exactly what is due and when.</p></div>
             </div>
 
-            <div className="account-due-tabs" role="tablist" aria-label="Show invoices by due date">
+            <div className="account-due-tabs" role="tablist" aria-label="Show bills and scheduled rent by due date">
               {invoiceFilterOptions.map((option) => {
                 const optionInvoices = groupedInvoices[option.key]
                 const amount = totalInvoiceBalance(optionInvoices)
+                const scheduled = scheduledRentByWindow.get(option.key)
                 return (
                   <button
                     type="button"
@@ -803,7 +814,8 @@ export default function InvoicesPage() {
                   >
                     <span>{option.label}</span>
                     <strong>{formatMoney(amount)}</strong>
-                    <small>{optionInvoices.length} invoice{optionInvoices.length === 1 ? '' : 's'} · {option.short}</small>
+                    <small>{scheduled ? `${optionInvoices.length} posted invoice${optionInvoices.length === 1 ? '' : 's'}` : `${optionInvoices.length} invoice${optionInvoices.length === 1 ? '' : 's'} · ${option.short}`}</small>
+                    {scheduled && <small className="account-rent-tab-note">{formatMoney(scheduled.reduce((total, entry) => total + entry.amount, 0))} rent scheduled</small>}
                   </button>
                 )
               })}
@@ -815,6 +827,21 @@ export default function InvoicesPage() {
                 </button>
               )}
             </div>
+
+            {visibleScheduledRent.length > 0 && (
+              <section className="account-scheduled-rent" aria-labelledby="filtered-rent-title">
+                <h3 id="filtered-rent-title">Scheduled lot rent</h3>
+                <p>Payment opens when the invoice is posted.</p>
+                <ul>
+                  {visibleScheduledRent.map((entry) => (
+                    <li key={entry.dueDate}>
+                      <span>Lot {camper?.lot_number} · Due {formatDate(entry.dueDate)}</span>
+                      <strong>{formatMoney(entry.amount)}</strong>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
 
             {visiblePayableInvoices.length > 0 && (
               <div className="account-payment-method-choice">
@@ -882,13 +909,15 @@ export default function InvoicesPage() {
               </div>
             )}
 
-            {visibleInvoices.length === 0 ? (
+            {visibleInvoices.length === 0 && visibleScheduledRent.length === 0 && (
               <div className="account-empty">
                 <CheckCircle2 size={34} />
                 <h3>{invoices.length === 0 ? 'No invoices yet' : filterCopy.empty}</h3>
                 <p>{invoices.length === 0 ? 'New charges will appear here when they are issued.' : 'Tap another box above to check a different time period.'}</p>
               </div>
-            ) : (
+            )}
+
+            {visibleInvoices.length > 0 && (
               <div className="account-invoice-list">
                 {visibleInvoices.map((invoice) => {
                   const isPaid = invoice.status === 'paid'

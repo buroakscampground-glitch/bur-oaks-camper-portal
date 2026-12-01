@@ -61,19 +61,22 @@ function calendarDaysBetween(today: string, dueDate: string) {
   return Math.round((Date.UTC(dueYear, dueMonth - 1, dueDay) - Date.UTC(todayYear, todayMonth - 1, todayDay)) / 86_400_000)
 }
 
-export function invoiceTimingBucket(invoice: BalanceInvoice, today = todayInCentral()): InvoiceTimingBucket | null {
-  if (isInvoicePaid(invoice)) return 'paid'
-  if (normalizedInvoiceStatus(invoice) === 'processing') return 'processing'
-  if (!isInvoiceOutstanding(invoice)) return null
-  if (!invoice.due_date) return 'due-now'
-
-  const daysUntilDue = calendarDaysBetween(today, String(invoice.due_date).slice(0, 10))
+export function dueDateTimingBucket(dueDate: string | null | undefined, today = todayInCentral()): InvoiceTimingBucket {
+  if (!dueDate) return 'due-now'
+  const daysUntilDue = calendarDaysBetween(today, String(dueDate).slice(0, 10))
   if (daysUntilDue === null) return 'due-now'
   if (daysUntilDue < 0) return 'late'
   if (daysUntilDue === 0) return 'due-now'
   if (daysUntilDue <= 7) return 'due-7'
   if (daysUntilDue <= 30) return 'due-8-30'
   return 'future'
+}
+
+export function invoiceTimingBucket(invoice: BalanceInvoice, today = todayInCentral()): InvoiceTimingBucket | null {
+  if (isInvoicePaid(invoice)) return 'paid'
+  if (normalizedInvoiceStatus(invoice) === 'processing') return 'processing'
+  if (!isInvoiceOutstanding(invoice)) return null
+  return dueDateTimingBucket(invoice.due_date, today)
 }
 
 export function isInvoiceOutstanding(invoice: BalanceInvoice) {

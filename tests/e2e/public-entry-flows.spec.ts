@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { todayInCentral } from '../../lib/invoice-balance'
 
 async function expectNoHorizontalOverflow(page: Page) {
   const dimensions = await page.evaluate(() => ({
@@ -273,6 +274,9 @@ async function installSyntheticRoleRouter(page: Page, role = 'camper', destinati
 
 async function installSyntheticDeepLinkLogin(page: Page) {
   const now = Math.floor(Date.now() / 1000)
+  const rentDate = new Date(`${todayInCentral()}T12:00:00Z`)
+  rentDate.setUTCDate(rentDate.getUTCDate() + 13)
+  const dueDate = rentDate.toISOString().slice(0, 10)
   const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
   const accessToken = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode({ sub: 'deep-link-user', email: 'deep-link@example.invalid', role: 'authenticated', exp: now + 3600 })}.deep-link`
   const user = { id: 'deep-link-user', aud: 'authenticated', role: 'authenticated', email: 'deep-link@example.invalid', user_metadata: {}, app_metadata: {}, created_at: new Date(0).toISOString() }
@@ -299,8 +303,8 @@ async function installSyntheticDeepLinkLogin(page: Page) {
     const payloads: Record<string, object> = {
       '/api/login-destination': { role: 'camper', destination: '/portal' },
       '/api/camper-invoices': {
-        invoices: [],
-        rentSchedule: [{ dueDate: '2026-12-14', amount: 750, invoiceId: null, status: 'scheduled' }],
+        invoices: [{ id: 'synthetic-electric', invoice_number: 'TEST-01', status: 'sent', due_date: dueDate, invoice_type: 'Electric', total_due: 34.6 }],
+        rentSchedule: [{ dueDate, amount: 750, invoiceId: null, status: 'scheduled' }],
         accountCredit: 0,
         accountCreditDetails: { lotRent: 0, general: 0 },
       },
@@ -309,6 +313,7 @@ async function installSyntheticDeepLinkLogin(page: Page) {
     }
     await route.fulfill({ status: payloads[pathname] ? 200 : 503, contentType: 'application/json', body: JSON.stringify(payloads[pathname] || { error: 'Synthetic deep-link boundary' }) })
   })
+  return rentDate.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' })
 }
 
 async function installSyntheticCamperWriteSession(page: Page) {
@@ -757,7 +762,7 @@ test('the wrong signed-in account is explained without exposing the admin worksp
 
 test('camper sign-in preserves an authorized billing deep link', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'phone-360', 'One phone width proves the complete synthetic sign-in handoff.')
-  await installSyntheticDeepLinkLogin(page)
+  const rentDue = await installSyntheticDeepLinkLogin(page)
   await page.goto('/login?returnTo=%2Finvoices%3Fview%3Ddue-7')
   await page.getByLabel('Email address or mobile number').fill('deep-link@example.invalid')
   await page.getByLabel('Password').fill('synthetic-password')
@@ -765,9 +770,22 @@ test('camper sign-in preserves an authorized billing deep link', async ({ page }
   await page.waitForURL((url) => url.pathname === '/invoices' && url.searchParams.get('view') === 'due-7')
   await expect(page.getByRole('heading', { name: 'Your account, all in one place.' })).toBeVisible()
   const rent = page.getByRole('region', { name: 'Upcoming lot rent' })
-  await expect(rent.getByText('Due Dec 14, 2026')).toBeVisible()
+  await expect(rent.getByText(`Due ${rentDue}`)).toBeVisible()
   await expect(rent.getByText('$750.00 · Scheduled')).toBeVisible()
   await expect(rent.getByRole('link')).toHaveCount(0)
+
+  const scheduled = page.getByRole('region', { name: 'Scheduled lot rent' })
+  await expect(scheduled).toHaveCount(0)
+  const dueTab = page.getByRole('tab', { name: /Due in 8–30/ })
+  await expect(dueTab).toContainText('$34.60')
+  await expect(dueTab).toContainText('$750.00 rent scheduled')
+  await dueTab.click()
+  await expect(scheduled.getByText(`Lot TEST · Due ${rentDue}`)).toBeVisible()
+  await expect(scheduled.getByText('$750.00')).toBeVisible()
+  await expect(scheduled.getByRole('button')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Select all shown' }).click()
+  await expect(page.locator('.account-selection-bar')).toContainText('$34.60')
+  await expectNoHorizontalOverflow(page)
 })
 
 test('signed-out visitors are returned to login with their private destination preserved', async ({ page }, testInfo) => {
