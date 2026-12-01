@@ -82,11 +82,11 @@ export default function AdminIncomeProjectionPage() {
     if (initialLoad) setLoadError('')
     try {
       const [camperResult, lotResult, readingResult, invoiceResult, renewalResult, policyResult] = await Promise.all([
-        supabase.from('campers').select('id,lot_number,role,active,rent_payment_plan').eq('active', true),
+        supabase.from('campers').select('id,lot_number,role,active,rent_payment_plan,camper_since_date').eq('active', true),
         supabase.from('lots').select('lot_number,lot_rent_amount'),
         readProjectionPages((from, to) => supabase.from('electric_readings').select('camper_id,reading_date,kwh_used,amount_due').order('id').range(from, to)),
         readProjectionPages((from, to) => supabase.from('invoices').select('camper_id,invoice_type,due_date,created_at,total_due,subtotal,late_fee,status,paid_at').order('id').range(from, to)),
-        supabase.from('season_renewals').select('camper_id,lot_number,contract_end_date,status'),
+        supabase.from('season_renewals').select('camper_id,lot_number,contract_start_date,contract_end_date,rent_payment_plan,status'),
         supabase.from('camper_account_policies').select('*').eq('active', true),
       ])
 
@@ -107,14 +107,16 @@ export default function AdminIncomeProjectionPage() {
         const key = lotKey(camper.lot_number)
         if (!key || key === 'STAFF') continue
         const plan = normalizeRentPaymentPlan(camper.rent_payment_plan)
-        const current = siteMap.get(key) || {
+        const current: ProjectionSite = siteMap.get(key) || {
           lotNumber: String(camper.lot_number || key),
           camperIds: [],
           annualLotRent: rentByLot.get(key) || 0,
           lotRentExempt: false,
           rentPaymentPlan: plan,
+          camperSinceDate: camper.camper_since_date,
         }
         if (current.rentPaymentPlan !== plan) current.rentPaymentPlan = null
+        if (current.camperSinceDate !== camper.camper_since_date) current.camperSinceDate = null
         current.camperIds.push(String(camper.id))
         const policies = (policyResult.data || []) as AccountPolicy[]
         current.lotRentExempt = current.lotRentExempt ||
@@ -340,8 +342,15 @@ export default function AdminIncomeProjectionPage() {
                 <tfoot><tr><td>YEAR TOTAL</td><td>{formatMoney(projection.annualPostedRent)}</td><td>{formatMoney(projection.annualEstimatedRent)}</td><td>{formatMoney(projection.annualPostedRent + projection.annualEstimatedRent)}</td></tr></tfoot>
               </table>
             </div>
-            <p className="income-projection-note">Each site uses its saved twice-yearly or quarterly plan. Estimated installments are for planning.</p>
-            {projection.rentSchedulesToReview.length > 0 && <p className="income-projection-note"><strong>{projection.rentSchedulesToReview.length} schedules to review.</strong> Unposted rent is excluded where a rate or due date needs verification. Lots {projection.rentSchedulesToReview.join(', ')}.</p>}
+            <p className="income-projection-note">Estimates follow recorded due dates and each site’s saved payment plan. A new camper’s confirmed start date sets the twice-yearly schedule.</p>
+            {projection.rentSchedulesToReview.length > 0 && (
+              <details className="income-projection-rent-review">
+                <summary>{projection.rentSchedulesToReview.length} schedules to review</summary>
+                <ul>{[...projection.rentForecastDetails].filter((site) => site.review)
+                  .sort((a, b) => a.lotNumber.localeCompare(b.lotNumber, undefined, { numeric: true }))
+                  .map((site) => <li key={site.lotNumber}><strong>Lot {site.lotNumber}</strong> · {site.review}</li>)}</ul>
+              </details>
+            )}
           </section>
         )}
 

@@ -105,18 +105,20 @@ test('spread planning mode spreads annual lot rent instead of creating an artifi
   assert.deepEqual(result.months.map((month) => month.lotRent), Array(12).fill(200))
 })
 
-test('actual contract anniversary starts four quarterly payments and never uses the earlier renewal notice month', () => {
+test('a quarterly schedule repeats the actual prior due dates instead of the renewal anniversary', () => {
   const result = buildIncomeProjection({
     sites: [{ lotNumber: 'FF1', camperIds: ['camper-ff1'], annualLotRent: 1_500, rentPaymentPlan: 'quarterly' }],
     readings: [],
     invoices: [
+      { camper_id: 'camper-ff1', invoice_type: 'Lot Rent', due_date: '2026-11-08', total_due: 375, status: 'paid' },
       { camper_id: 'camper-ff1', invoice_type: 'Association Fee', due_date: '2027-02-01', total_due: 250 },
     ],
     renewals: [
-      { camper_id: 'camper-ff1', lot_number: 'FF1', contract_end_date: '2027-05-01' },
+      { camper_id: 'camper-ff1', lot_number: 'FF1', contract_end_date: '2027-04-01' },
     ],
     associationFee: 250,
     fallbackAssociationMonth: 1,
+    projectionYear: 2027,
     lotRentTiming: 'contract',
   })
 
@@ -127,6 +129,7 @@ test('actual contract anniversary starts four quarterly payments and never uses 
   assert.equal(result.months[1].association, 250)
   assert.equal(result.months[4].association, 0)
   assert.equal(result.contractDateMatches, 1)
+  assert.equal(result.rentForecastDetails[0].installments[3].dueDate, '2027-11-08')
 })
 
 test('saved payment schedules forecast November and December, and honor posted rent only once', () => {
@@ -156,6 +159,40 @@ test('saved payment schedules forecast November and December, and honor posted r
   assert.equal(result.annualPostedRent, 1_530)
   assert.equal(result.months[5].grossLotRent, 755)
   assert.deepEqual(result.rentSchedulesToReview, ['6'])
+})
+
+test('carry-forward uses recurring billed amounts and limits new-camper estimates to the known start', () => {
+  const result = buildIncomeProjection({
+    sites: [
+      { lotNumber: '3', camperIds: ['a'], annualLotRent: 1600, rentPaymentPlan: 'quarterly' },
+      { lotNumber: '4', camperIds: ['b'], annualLotRent: 1500, rentPaymentPlan: 'semiannual' },
+      { lotNumber: '5', camperIds: ['c'], annualLotRent: 1750, rentPaymentPlan: 'semiannual', camperSinceDate: '2027-10-17' },
+      { lotNumber: '6', camperIds: ['d'], annualLotRent: 1600, rentPaymentPlan: 'quarterly' },
+    ],
+    renewals: [
+      { camper_id: 'b', lot_number: '4', contract_end_date: '2027-11-01' },
+      { camper_id: 'c', lot_number: '5', contract_start_date: '2027-10-17', contract_end_date: '2028-10-17' },
+      { camper_id: 'd', lot_number: '6', contract_end_date: '2027-03-01', rent_payment_plan: 'quarterly' },
+    ],
+    readings: [],
+    invoices: [
+      { camper_id: 'a', invoice_type: 'Lot Rent', due_date: '2026-12-01', total_due: 375, status: 'paid' },
+      { camper_id: 'a', invoice_type: 'Lot Rent', due_date: '2027-03-01', total_due: 375, status: 'sent' },
+      { camper_id: 'd', invoice_type: 'Lot Rent', due_date: '2026-12-01', total_due: 375, status: 'sent' },
+    ],
+    associationFee: 0,
+    fallbackAssociationMonth: 1,
+    projectionYear: 2027,
+    lotRentTiming: 'contract',
+  })
+
+  assert.deepEqual(result.rentForecastDetails[0].installments, ['06', '09', '12'].map((month) => ({
+    dueDate: `2027-${month}-01`, amount: 375, source: 'previously billed rate',
+  })))
+  assert.deepEqual(result.rentForecastDetails[1].installments, [])
+  assert.deepEqual(result.rentForecastDetails[2].installments, [{ dueDate: '2027-11-01', amount: 875, source: 'saved rate' }])
+  assert.deepEqual(result.rentForecastDetails[3].installments, [{ dueDate: '2027-12-01', amount: 375, source: 'previously billed rate' }])
+  assert.deepEqual(result.rentSchedulesToReview, ['3', '4', '6'])
 })
 
 test('default lot-rent projection uses real invoice due dates and ignores voided bills', () => {

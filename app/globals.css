@@ -16615,3 +16615,7 @@ main.admin-report-page .admin-report-hero h1{color:#fff!important}
 .income-projection-year-links a[aria-current="page"] { background: #fff; color: #315f3d; }
 .income-projection-due-table table { min-width: 0; }
 .income-projection-due-table + .income-projection-note { padding-inline: 14px; }
+.income-projection-rent-review { margin: 8px 18px 16px; color: #56645b; font-size: 13px; }
+.income-projection-rent-review summary { cursor: pointer; color: #315f3d; font-weight: 800; }
+.income-projection-rent-review ul { margin-top: 8px; padding-left: 22px; list-style: disc; }
+.income-projection-rent-review li + li { margin-top: 5px; }
