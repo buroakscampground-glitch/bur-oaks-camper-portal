@@ -303,6 +303,30 @@ export default function AdminIncomeProjectionPage() {
             : <label><span>Planning association fee month</span><select value={associationMonth} onChange={(event) => setAssociationMonth(Number(event.target.value))}>{projectionMonths.map((month, index) => <option value={index} key={month}>{month}</option>)}</select></label>}
         </section>
 
+        {lotRentTiming === 'contract' && (
+          <section className="income-projection-panel income-projection-table-card" aria-labelledby="rent-schedule-forecast">
+            <header><div><h2 id="rent-schedule-forecast">{projectionYear} lot rent by payment schedule</h2></div></header>
+            <div className="income-projection-table-wrap income-projection-due-table">
+              <table>
+                <thead><tr><th scope="col">Month</th><th scope="col">Identified rent</th><th scope="col">Estimated unposted rent</th><th scope="col">Posted rent</th></tr></thead>
+                <tbody>{projection.months.map((month) => (
+                  <tr key={month.label}><td><strong>{month.label}</strong></td><td><strong>{formatMoney(month.postedLotRent + month.estimatedLotRent)}</strong></td><td>{formatMoney(month.estimatedLotRent)}</td><td>{formatMoney(month.postedLotRent)}</td></tr>
+                ))}</tbody>
+                <tfoot><tr><td>YEAR TOTAL</td><td>{formatMoney(projection.annualPostedRent + projection.annualEstimatedRent)}</td><td>{formatMoney(projection.annualEstimatedRent)}</td><td>{formatMoney(projection.annualPostedRent)}</td></tr></tfoot>
+              </table>
+            </div>
+            <p className="income-projection-note">Identified rent includes posted invoices and estimates supported by recorded due dates. Lots with unresolved rates or dates can add to the estimate.</p>
+            {projection.rentSchedulesToReview.length > 0 && (
+              <details className="income-projection-rent-review">
+                <summary>{projection.rentSchedulesToReview.length} schedules to review</summary>
+                <ul>{[...projection.rentForecastDetails].filter((site) => site.review)
+                  .sort((a, b) => a.lotNumber.localeCompare(b.lotNumber, undefined, { numeric: true }))
+                  .map((site) => <li key={site.lotNumber}><strong>Lot {site.lotNumber}</strong> · {site.review}</li>)}</ul>
+              </details>
+            )}
+          </section>
+        )}
+
         <section className="income-projection-panel income-projection-table-card" aria-labelledby="posted-due-dates">
           <header><div><h2 id="posted-due-dates">Rent and association by due date</h2></div><span>Posted invoices for {projectionYear}</span></header>
           <div className="income-projection-table-wrap income-projection-due-table">
@@ -327,32 +351,8 @@ export default function AdminIncomeProjectionPage() {
               </tr></tfoot>
             </table>
           </div>
-          <p className="income-projection-note">Open balance includes unpaid and processing invoices. Rent appears here as invoices are posted. Electric estimates are in the forecast below.</p>
+          <p className="income-projection-note">Open balance includes unpaid and processing invoices. This table tracks posted invoices. The payment schedule includes estimated unposted rent.</p>
         </section>
-
-        {lotRentTiming === 'contract' && (
-          <section className="income-projection-panel income-projection-table-card" aria-labelledby="rent-schedule-forecast">
-            <header><div><h2 id="rent-schedule-forecast">{projectionYear} lot rent by payment schedule</h2></div></header>
-            <div className="income-projection-table-wrap income-projection-due-table">
-              <table>
-                <thead><tr><th scope="col">Month</th><th scope="col">Posted rent</th><th scope="col">Estimated unposted rent</th><th scope="col">Planned rent</th></tr></thead>
-                <tbody>{projection.months.map((month) => (
-                  <tr key={month.label}><td><strong>{month.label}</strong></td><td>{formatMoney(month.postedLotRent)}</td><td>{formatMoney(month.estimatedLotRent)}</td><td>{formatMoney(month.postedLotRent + month.estimatedLotRent)}</td></tr>
-                ))}</tbody>
-                <tfoot><tr><td>YEAR TOTAL</td><td>{formatMoney(projection.annualPostedRent)}</td><td>{formatMoney(projection.annualEstimatedRent)}</td><td>{formatMoney(projection.annualPostedRent + projection.annualEstimatedRent)}</td></tr></tfoot>
-              </table>
-            </div>
-            <p className="income-projection-note">Rent is checked within each signed 12-month term and reported by the month due. Estimates follow recorded dates and saved payment plans.</p>
-            {projection.rentSchedulesToReview.length > 0 && (
-              <details className="income-projection-rent-review">
-                <summary>{projection.rentSchedulesToReview.length} schedules to review</summary>
-                <ul>{[...projection.rentForecastDetails].filter((site) => site.review)
-                  .sort((a, b) => a.lotNumber.localeCompare(b.lotNumber, undefined, { numeric: true }))
-                  .map((site) => <li key={site.lotNumber}><strong>Lot {site.lotNumber}</strong> · {site.review}</li>)}</ul>
-              </details>
-            )}
-          </section>
-        )}
 
         <section className="income-projection-kpis">
           <article><span><BrainCircuit size={21} /></span><div><small>{projectionYear} {lotRentTiming === 'scheduled' ? 'FORECAST USING POSTED RENT' : 'PLANNING ESTIMATE'}</small><strong>{formatMoney(projection.annualTotal)}</strong><em>{formatMoney(projection.annualLotRent)} rent + {formatMoney(projection.annualAssociation)} association + {formatMoney(projection.annualElectric)} estimated electric</em></div></article>

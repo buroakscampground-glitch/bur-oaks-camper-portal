@@ -1194,7 +1194,7 @@ test('income projection opens directly to 2027 and includes the second page of p
   await expect(dueDates.getByText('$90.00')).toHaveCount(0)
   const paymentSchedule = page.getByRole('region', { name: '2027 lot rent by payment schedule' })
   await expect(paymentSchedule.getByRole('row', { name: /January/ }).getByRole('cell')).toHaveText(['January', '$750.00', '$0.00', '$750.00'])
-  await expect(paymentSchedule.getByRole('row', { name: /July/ }).getByRole('cell')).toHaveText(['July', '$0.00', '$750.00', '$750.00'])
+  await expect(paymentSchedule.getByRole('row', { name: /July/ }).getByRole('cell')).toHaveText(['July', '$750.00', '$750.00', '$0.00'])
   expect(invoiceOffsets).toContain(500)
   await expectNoHorizontalOverflow(page)
 })
