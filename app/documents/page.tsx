@@ -29,6 +29,9 @@ export default function DocumentsPage() {
   const [currentUserEmail, setCurrentUserEmail] = useState('')
   const [suggestedSignerName, setSuggestedSignerName] = useState('')
   const [signingPreviewUrl, setSigningPreviewUrl] = useState('')
+  const [signingPreviewFilename, setSigningPreviewFilename] = useState('')
+  const [reviewedDocumentId, setReviewedDocumentId] = useState('')
+  const signingPreviewRequest = useRef<AbortController | null>(null)
   const [signingPreviewLoading, setSigningPreviewLoading] = useState(false)
   const [signingPreviewError, setSigningPreviewError] = useState('')
   const [documentFilter, setDocumentFilter] = useState<CamperDocumentFilter>('all')
@@ -114,6 +117,10 @@ export default function DocumentsPage() {
     if (signingPreviewUrl.startsWith('blob:')) URL.revokeObjectURL(signingPreviewUrl)
   }, [signingPreviewUrl])
 
+  useEffect(() => () => signingPreviewRequest.current?.abort(), [])
+
+  const canReviewSigningDocument = Boolean(signingPreviewUrl && signingDocument && reviewedDocumentId === String(signingDocument.id))
+
   async function refreshDocumentState(documentId: string, token: string) {
     try {
       const response = await fetch('/api/camper-documents', {
@@ -132,7 +139,7 @@ export default function DocumentsPage() {
 
   async function signDocument() {
     if (signingRef.current) return
-    if (!signingDocument) return
+    if (!signingDocument || !canReviewSigningDocument || !consentAccepted) return
 
     signingRef.current = true
     setSigning(true)
@@ -342,44 +349,54 @@ export default function DocumentsPage() {
   }
 
   async function loadSigningPreview(documentId: string) {
+    signingPreviewRequest.current?.abort()
+    const request = new AbortController()
+    signingPreviewRequest.current = request
     setSigningPreviewLoading(true)
     setSigningPreviewError('')
     setSigningPreviewUrl('')
-
-    const { data } = await supabase.auth.getSession()
-    const token = data.session?.access_token
-    if (!token) {
-      sendToLogin()
-      return
-    }
-
-    const response = await fetch('/api/document-url', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ documentId }),
-    })
-    const result = await response.json().catch(() => null)
-    if (!response.ok || !result?.url) {
-      setSigningPreviewLoading(false)
-      setSigningPreviewError(result?.error || 'The document preview could not be opened. Please try again.')
-      return
-    }
+    setReviewedDocumentId('')
+    setConsentAccepted(false)
 
     try {
-      const fileResponse = await fetch(result.url)
+      const { data } = await supabase.auth.getSession()
+      if (request.signal.aborted) return
+      const token = data.session?.access_token
+      if (!token) {
+        sendToLogin()
+        return
+      }
+
+      const response = await fetch('/api/document-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ documentId }),
+        signal: request.signal,
+      })
+      const result = await response.json().catch(() => null)
+      if (!response.ok || !result?.url) {
+        throw new Error(result?.error || 'The document could not be opened. Please try again.')
+      }
+
+      const fileResponse = await fetch(result.url, { signal: request.signal })
       if (!fileResponse.ok) throw new Error('The secure file could not be loaded.')
       const file = await fileResponse.blob()
+      if (request.signal.aborted) return
       if (!file.size) throw new Error('The document file is empty.')
-      const localPreviewUrl = URL.createObjectURL(file)
-      setSigningPreviewUrl(localPreviewUrl)
-    } catch (error: any) {
-      setSigningPreviewError(error?.message || 'The document preview could not be opened. Please try again.')
+      setSigningPreviewFilename(String(result.fileUrl || '').split('/').pop() || 'Bur Oaks document')
+      setSigningPreviewUrl(URL.createObjectURL(file))
+    } catch (error: unknown) {
+      if (!request.signal.aborted) {
+        setSigningPreviewError(error instanceof Error ? error.message : 'The document could not be opened. Please try again.')
+      }
     } finally {
-      setSigningPreviewLoading(false)
+      if (!request.signal.aborted) setSigningPreviewLoading(false)
     }
   }
 
   function closeSigning() {
+    signingPreviewRequest.current?.abort()
+    setReviewedDocumentId('')
     setSigningDocument(null)
     setRenewalDecision('')
     setConsentAccepted(false)
@@ -644,7 +661,7 @@ export default function DocumentsPage() {
               <section className="signature-renewal-choice" aria-labelledby="renewal-choice-heading">
                 <small>RENEWAL CHOICE</small>
                 <h3 id="renewal-choice-heading">Are you renewing Lot {signingDocument.renewal_details?.lot_number || signingDocument.access_lot_number || '—'}?</h3>
-                <p>Choose here—the PDF preview below is read-only and its printed boxes cannot be clicked.</p>
+                <p>Make your renewal choice here. Open the document below to read the agreement.</p>
                 <div>
                   <label className={renewalDecision === 'renew' ? 'selected' : ''}>
                     <input
@@ -680,7 +697,7 @@ export default function DocumentsPage() {
             <div className="signature-inline-document" aria-label="Document to review before signing">
               <div className="signature-inline-document-heading">
                 <FileText size={17} />
-                <span><strong>1. Read the document below</strong><small>No download is needed.</small></span>
+                <span><strong>1. Open and read your document</strong><small>Come back here to sign after you have reviewed it.</small></span>
               </div>
               {signingPreviewLoading && <p>Opening your secure document…</p>}
               {!signingPreviewLoading && signingPreviewError && (
@@ -689,7 +706,14 @@ export default function DocumentsPage() {
                   <button type="button" onClick={() => loadSigningPreview(String(signingDocument.id))}>Try again</button>
                 </div>
               )}
-              {signingPreviewUrl && <iframe src={signingPreviewUrl} title={signingDocument.document_name || 'Document preview'} />}
+              {signingPreviewUrl && (
+                <div className="camper-document-actions signature-review-links">
+                  <a className="primary" href={signingPreviewUrl} target="_blank" rel="noopener noreferrer"
+                    onClick={() => setReviewedDocumentId(String(signingDocument.id))}>Open document</a>
+                  <a href={signingPreviewUrl} download={signingPreviewFilename}
+                    onClick={() => setReviewedDocumentId(String(signingDocument.id))}>Download a copy</a>
+                </div>
+              )}
             </div>
             {signingDocument.requires_two_signatures && (
               <p className="signature-two-signer-note">
@@ -702,6 +726,7 @@ export default function DocumentsPage() {
                   <input
                     type="checkbox"
                     checked={consentAccepted}
+                    disabled={!canReviewSigningDocument}
                     onChange={(event) => setConsentAccepted(event.target.checked)}
                   />
                   <span><strong>I reviewed and agree to this document.</strong> I agree to use electronic records and understand that typing my full legal name and selecting “Sign &amp; Finish” is my electronic signature and shows my intent to sign this document.</span>
@@ -719,7 +744,9 @@ export default function DocumentsPage() {
                 </label>
                 <p className={consentAccepted && typedName.trim().length >= 3 ? 'signature-submit-note ready' : 'signature-submit-note'}>
                   <Check size={15} />
-                  {!consentAccepted
+                  {!canReviewSigningDocument
+                    ? 'Open or download the document above before signing.'
+                    : !consentAccepted
                     ? 'Check the agreement box above to enable signing.'
                     : typedName.trim().length < 3
                       ? 'Enter your full legal name to enable signing.'
@@ -731,7 +758,7 @@ export default function DocumentsPage() {
                     type="button"
                     className="primary"
                     onClick={signDocument}
-                    disabled={signing || !consentAccepted || typedName.trim().length < 3 || (isRenewalDocument(signingDocument) && (renewalDecision !== 'renew' || !signingDocument.renewal_details?.complete))}
+                    disabled={signing || !canReviewSigningDocument || !consentAccepted || typedName.trim().length < 3 || (isRenewalDocument(signingDocument) && (renewalDecision !== 'renew' || !signingDocument.renewal_details?.complete))}
                   >
                     {signing ? 'Signing securely…' : 'Sign & Finish'}
                   </button>

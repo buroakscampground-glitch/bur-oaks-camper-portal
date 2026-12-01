@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 import { ArrowLeft, Download, ExternalLink, FileText, ShieldCheck } from 'lucide-react'
 import { supabase } from '../../../../lib/supabase'
@@ -24,11 +24,6 @@ type ViewerState = {
   }
 }
 
-function canPreviewInBrowser(fileUrl?: string) {
-  if (!fileUrl) return true
-  return /\.(pdf|png|jpe?g|webp|gif)$/i.test(fileUrl.split('?')[0])
-}
-
 function formatSignedDate(value?: string) {
   if (!value) return ''
   const date = new Date(value)
@@ -48,11 +43,6 @@ export default function DocumentViewerPage() {
   const [viewer, setViewer] = useState<ViewerState | null>(null)
   const [loading, setLoading] = useState(true)
   const [message, setMessage] = useState('')
-
-  const browserPreviewAllowed = useMemo(
-    () => canPreviewInBrowser(viewer?.fileUrl),
-    [viewer?.fileUrl]
-  )
 
   useEffect(() => {
     loadDocument()
@@ -129,13 +119,8 @@ export default function DocumentViewerPage() {
           <div>
             <span><ShieldCheck size={15} /> Secure document viewer</span>
             <h1>{viewer?.document?.name || 'Review your document'}</h1>
-            <p>If your device cannot preview this file, use the open/download button below.</p>
+            <p>Open the original document in a new tab or save a copy to read on your device.</p>
           </div>
-          {viewer?.url && (
-            <a href={viewer.url} target="_blank" rel="noreferrer">
-              <ExternalLink size={17} /> Open full screen
-            </a>
-          )}
         </div>
 
         {loading && (
@@ -173,21 +158,20 @@ export default function DocumentViewerPage() {
                 </div>
               </section>
             )}
-            {browserPreviewAllowed ? (
-              <iframe className="document-viewer-frame" src={viewer.url} title="Document preview" />
-            ) : (
-              <div className="document-viewer-state">
-                <FileText size={42} />
-                <h2>This file opens best in your device’s document app.</h2>
-                <p>Word documents may not preview inside every browser. Tap below to open or download it.</p>
-                <a href={viewer.url} target="_blank" rel="noreferrer">
-                  <Download size={17} /> Open / Download Document
+            <div className="document-viewer-state">
+              <FileText size={42} />
+              <h2>Your document is ready</h2>
+              <div className="camper-document-actions">
+                <a className="primary" href={viewer.url} target="_blank" rel="noopener noreferrer">
+                  <ExternalLink size={17} /> Open document
+                </a>
+                <a href={viewer.url} download={viewer.fileUrl?.split('/').pop() || 'Bur Oaks document'}>
+                  <Download size={17} /> Download a copy
                 </a>
               </div>
-            )}
+            </div>
 
             <div className="document-viewer-footer">
-              <span>Having trouble? Tap “Open full screen” or refresh the secure link.</span>
               <button type="button" onClick={loadDocument}>Refresh secure link</button>
             </div>
           </>

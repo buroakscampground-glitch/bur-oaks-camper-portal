@@ -1011,6 +1011,50 @@ test('document center separates my action from another signer’s action', async
   await expectNoHorizontalOverflow(page)
 })
 
+test('mobile renewal signing can download the secure document before giving consent', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'phone-360', 'One phone width covers the mobile signing regression.')
+  const synthetic = await installSyntheticCamperSession(page)
+  synthetic.recoverReads()
+  await page.route('**/api/camper-documents', (route) => route.fulfill({ json: {
+    suggestedSignerName: 'Release Check',
+    documents: [{
+      id: 'renewal-fixture',
+      document_name: '2027 Seasonal Renewal',
+      document_type: 'Seasonal Renewal',
+      file_url: 'test-renewal.pdf',
+      signature_status: 'pending',
+      renewal_details: { complete: true, camper_name: 'Release Check', lot_number: 'TEST', contract_end_date: '2027-04-01', payment_plan: 'Two payments', annual_rent: 1500 },
+    }],
+  } }))
+  let attempts = 0
+  await page.route('**/api/document-url', (route) => {
+    attempts += 1
+    expect(route.request().postDataJSON()).toEqual({ documentId: 'renewal-fixture' })
+    return attempts === 1
+      ? route.fulfill({ status: 503, json: { error: 'The secure file could not be loaded.' } })
+      : route.fulfill({ json: { url: '/fixture-renewal.pdf', fileUrl: 'private/test-renewal.pdf' } })
+  })
+  await page.route('**/fixture-renewal.pdf', (route) => route.fulfill({ body: '%PDF-1.4\nTest renewal file\n%%EOF', contentType: 'application/pdf' }))
+
+  await page.goto('/documents')
+  await page.getByRole('button', { name: 'Review & Sign' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Review and sign' })
+  await dialog.getByRole('radio', { name: /Yes.*renewing/ }).check()
+  const consent = dialog.getByRole('checkbox', { name: /I reviewed and agree/ })
+  await expect(dialog.getByText('The secure file could not be loaded.')).toBeVisible()
+  await expect(consent).toBeDisabled()
+  await dialog.getByRole('button', { name: 'Try again' }).click()
+  await expect(dialog.getByRole('link', { name: 'Open document' })).toHaveAttribute('target', '_blank')
+  await expect(consent).toBeDisabled()
+  await expect(dialog.locator('iframe')).toHaveCount(0)
+  const downloaded = page.waitForEvent('download')
+  await dialog.getByRole('link', { name: 'Download a copy' }).click()
+  expect((await downloaded).suggestedFilename()).toBe('test-renewal.pdf')
+  await consent.check()
+  await expect(dialog.getByRole('button', { name: 'Sign & Finish' })).toBeEnabled()
+  await expectNoHorizontalOverflow(page)
+})
+
 test('weak-connection recovery is actionable and contained on priority camper screens', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'phone-360', 'One required phone width covers synthetic failure recovery without touching production data.')
   const synthetic = await installSyntheticCamperSession(page)
