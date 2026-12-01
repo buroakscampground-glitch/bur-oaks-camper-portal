@@ -1003,7 +1003,8 @@ export default function AdminRenewalsPage() {
             {selectedRow && <section className="site-renewal-decision" aria-label="Renewal decision">
               <div className="site-renewal-decision-head"><strong>Annual renewal decision</strong><small>Review the dashboard and history below, then make the campground’s pre-send decision here. Camper decisions and signed renewals stay separate and protected.</small></div>
               {siteHistory.usage && <div className={`site-history-usage-callout${siteHistory.usage.signal === 'no_activity' ? ' alert' : siteHistory.usage.signal !== 'regular' ? ' warning' : ''}`}><Activity size={17} /><div><strong>{siteHistory.usage.signalLabel} · {Math.round(siteHistory.usage.totalKwh).toLocaleString()} kWh this season</strong><p>{siteHistory.usage.signalDetail} This is decision support; the office still makes the renewal decision.</p></div></div>}
-              {selectedRenewing && <p className="site-decision-message">Camper signed the renewal. This cycle is complete; no office approval is needed.</p>}
+              {selectedRow.renewal?.automation_error && <p className="site-decision-message" role="status">{selectedRow.renewal.automation_error}</p>}
+              {selectedRenewing && !selectedRow.renewal?.automation_error && <p className="site-decision-message">Camper signed the renewal. This cycle is complete; no office approval is needed.</p>}
               {selectedCamperDeclined && <p className="site-decision-message">Camper chose not to renew. Their decision is saved separately and cannot be replaced by an office decision.</p>}
               {selectedDelivered && !selectedRenewing && !selectedCamperDeclined && <p className="site-decision-message">Renewal delivered {formatDate(selectedRow.renewal?.renewal_sent_at)}. It is now waiting for the camper, so the pre-send decision is closed.</p>}
               {!selectedDecisionLocked && <>

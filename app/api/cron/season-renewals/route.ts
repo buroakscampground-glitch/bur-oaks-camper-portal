@@ -10,7 +10,9 @@ import { singleSegmentSms } from '../../../../lib/sms-segments'
 import { reconcileRenewalsWithDocuments } from '../../../../lib/renewal-document-reconciliation'
 import { isDocumentDeliveryExcluded } from '../../../../lib/document-delivery-exemptions'
 import { renewalOfficeReviewDate, renewalResponseDueDate, renewalSendDate } from '../../../../lib/renewal-timeline'
-import { createPersonalizedRenewalPdf, renewalTermDates } from '../../../../lib/personalized-renewal-pdf'
+import { createPersonalizedRenewalPdf, renewalTermDates, scheduledRenewalPdfSuffix } from '../../../../lib/personalized-renewal-pdf'
+import { prepareRenewalRentPayments } from '../../../../lib/renewal-rent-schedule'
+import { loadRenewalRentInvoices } from '../../../../lib/renewal-rent-schedule-service'
 import { loadActiveAccountPolicies } from '../../../../lib/account-policies'
 
 export const dynamic = 'force-dynamic'
@@ -211,6 +213,27 @@ async function runCron(request: Request) {
       continue
     }
 
+    let payments
+    try {
+      const invoices = await loadRenewalRentInvoices(admin, String(camper.id))
+      const prepared = prepareRenewalRentPayments(invoices, record.contract_end_date, paymentPlan, annualRent)
+      if (prepared.reviewReason) {
+        await admin.from('season_renewals').update({
+          automation_error: prepared.reviewReason,
+          last_automation_at: new Date().toISOString(),
+        }).eq('id', record.id)
+        results.push({ renewalId: record.id, lot: camper.lot_number, status: 'needs-rent-schedule-review' })
+        continue
+      }
+      payments = prepared.payments
+    } catch (error) {
+      await admin.from('season_renewals').update({
+        automation_error: 'Unable to verify prior rent invoices. The renewal is held until the schedule can be verified.',
+        last_automation_at: new Date().toISOString(),
+      }).eq('id', record.id)
+      results.push({ renewalId: record.id, lot: camper.lot_number, status: 'failed', error: String(error) })
+      continue
+    }
     const camperName = `${camper.first_name || ''} ${camper.last_name || ''}`.trim()
     const termDates = renewalTermDates(record.contract_end_date)
     const pdfBytes = await createPersonalizedRenewalPdf({
@@ -221,9 +244,10 @@ async function runCron(request: Request) {
       renewalEnd: termDates.renewalEnd,
       annualRent,
       paymentPlan,
+      payments,
     })
     const cycleYear = String(termDates.renewalStart).slice(0, 4)
-    const destinationPath = `${camper.id}/${crypto.randomUUID()}-${cycleYear}-Lot-${record.lot_number}-Personalized-Renewal.pdf`
+    const destinationPath = `${camper.id}/${crypto.randomUUID()}-${cycleYear}-Lot-${record.lot_number}${scheduledRenewalPdfSuffix}`
     const { error: copyError } = await admin.storage.from('camper-documents').upload(destinationPath, pdfBytes, { contentType: 'application/pdf', upsert: false })
 
     if (copyError) {

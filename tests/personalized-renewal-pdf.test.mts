@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { PDFDocument } from 'pdf-lib'
-import { createPersonalizedRenewalPdf, renewalTermDates, stampPersonalizedRenewalPdf } from '../lib/personalized-renewal-pdf.ts'
+import { createPersonalizedRenewalPdf, readPersonalizedRenewalPayments, renewalTermDates, stampPersonalizedRenewalPdf } from '../lib/personalized-renewal-pdf.ts'
 
 test('a personalized renewal is one readable page with a site-specific annual rate', async () => {
   const dates = renewalTermDates('2027-02-01')
@@ -52,4 +52,26 @@ test('a completed personalized renewal remains a valid one-page PDF', async () =
   const document = await PDFDocument.load(completed)
   assert.equal(document.getPageCount(), 1)
   assert.ok(completed.length > source.length)
+})
+
+test('a new renewal keeps its dated installments after the signature is stamped', async () => {
+  const contractEnd = '2027-05-01'
+  const payments = [
+    { dueDate: '2027-05-01', amount: 400.01 },
+    { dueDate: '2027-08-01', amount: 400 },
+    { dueDate: '2027-11-01', amount: 400 },
+    { dueDate: '2028-02-01', amount: 400 },
+  ]
+  const source = await createPersonalizedRenewalPdf({
+    camperName: 'Sample Camper',
+    lotNumber: 'TEST',
+    currentAgreementEnd: contractEnd,
+    ...renewalTermDates(contractEnd),
+    annualRent: 1600.01,
+    paymentPlan: 'quarterly',
+    payments,
+  })
+  const signed = await stampPersonalizedRenewalPdf(source, { decision: 'renew', signerName: 'Sample Camper', signedAt: '2027-01-15T15:00:00Z' })
+  assert.equal((await PDFDocument.load(signed)).getPageCount(), 2)
+  assert.deepEqual(await readPersonalizedRenewalPayments(signed), { contractEnd, plan: 'quarterly', annualRent: 1600.01, payments })
 })

@@ -5,7 +5,7 @@ import { checkRateLimit } from '../../../lib/rate-limit'
 import { loadAuthorizedDocumentCamper } from '../../../lib/authorized-billing'
 import { continueSignedRenewalRentSchedule } from '../../../lib/renewal-rent-schedule-service'
 import { isRenewalDocument, renewalDocumentHasRequiredDetails } from '../../../lib/renewal-document-readiness'
-import { finalizeStoredPersonalizedRenewal } from '../../../lib/signed-renewal-document'
+import { finalizeStoredPersonalizedRenewal, loadStoredRenewalPayments } from '../../../lib/signed-renewal-document'
 
 const consentText =
   'I reviewed and agree to this document. I agree to use electronic records and understand that typing my full legal name and selecting Sign Document Securely is my electronic signature and shows my intent to sign this document.'
@@ -118,6 +118,17 @@ export async function POST(request: Request) {
       }
 
       const readyRenewal = renewal!
+      let signedPaymentTerms
+      try {
+        signedPaymentTerms = await loadStoredRenewalPayments(context.admin, document.file_url)
+      } catch {
+        return NextResponse.json({ error: 'The payment dates on this renewal could not be verified. Please try again or contact the office.' }, { status: 409 })
+      }
+      if (signedPaymentTerms && (signedPaymentTerms.contractEnd !== readyRenewal.contract_end_date ||
+        signedPaymentTerms.plan !== readyRenewal.rent_payment_plan ||
+        signedPaymentTerms.annualRent !== Number(readyRenewal.annual_rent))) {
+        return NextResponse.json({ error: 'The renewal terms changed after this form was prepared. The office needs to review the form before you sign.' }, { status: 409 })
+      }
       renewalTerms = JSON.stringify({
         decision: 'renew',
         renewalId: readyRenewal.id,
@@ -127,6 +138,7 @@ export async function POST(request: Request) {
         annualRent: Number(readyRenewal.annual_rent),
         rentPaymentPlan: readyRenewal.rent_payment_plan,
         status: readyRenewal.status || null,
+        ...(signedPaymentTerms ? { rentPayments: signedPaymentTerms.payments } : {}),
       })
     }
 

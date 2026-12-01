@@ -124,7 +124,7 @@ async function runCron(request: Request) {
     if (campers.length) {
       const ids = campers.map((camper) => camper.id)
       const invoices = await client.from('invoices').select('id,camper_id,invoice_type,due_date,status,subtotal,total_due,late_fee')
-        .in('camper_id', ids).ilike('invoice_type', '%rent%').gte('due_date', monthStart).lt('due_date', monthLimit)
+        .in('camper_id', ids).ilike('invoice_type', '%rent%').gte('due_date', addMonthsToDate(monthStart, -24)).lt('due_date', monthLimit)
       if (invoices.error) throw invoices.error
       const schedules = await loadCamperLotRentSchedules(client, campers, invoices.data, today, policies)
 

@@ -1,13 +1,16 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AuthCamperRecord } from './auth-account-match'
-import { isLotRentExemptCamper, isNoBillingLot } from './billing-exemptions'
-import { loadActiveAccountPolicies } from './account-policies'
+import { isLotRentExemptCamper, isNoBillingLot } from './billing-exemptions.ts'
+import { loadActiveAccountPolicies } from './account-policies.ts'
+import { loadStoredRenewalPayments } from './signed-renewal-document.ts'
 import {
   buildRenewalRentSchedule,
   hasExistingLotRentForTargetMonth,
   normalizeRentPaymentPlan,
+  prepareRenewalRentPayments,
+  renewalInvoiceConflict,
   type PriorLotRentInvoice,
-} from './renewal-rent-schedule'
+} from './renewal-rent-schedule.ts'
 
 type SeasonRenewalRow = {
   id: string
@@ -34,6 +37,15 @@ function centralDate(value: string) {
   }).formatToParts(new Date(value))
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((entry) => entry.type === type)?.value || ''
   return `${part('year')}-${part('month')}-${part('day')}`
+}
+
+export async function loadRenewalRentInvoices(client: SupabaseClient, camperId: string) {
+  const { data, error } = await client.from('invoices')
+    .select('id,invoice_number,invoice_type,subtotal,total_due,late_fee,due_date,status,created_at,invoice_items(description,quantity,unit_price,total)')
+    .eq('camper_id', camperId)
+    .order('due_date', { ascending: true })
+  if (error) throw error
+  return (data || []) as PriorLotRentInvoice[]
 }
 
 export async function continueSignedRenewalRentSchedule({
@@ -95,20 +107,41 @@ export async function continueSignedRenewalRentSchedule({
   const paymentPlan = normalizeRentPaymentPlan(renewalRow.rent_payment_plan || camperRow?.rent_payment_plan)
   const annualRent = Number(renewalRow.annual_rent || 0)
 
-  const { data: invoices, error: invoiceError } = await client
-    .from('invoices')
-    .select('id,invoice_number,invoice_type,subtotal,total_due,late_fee,due_date,status,created_at,invoice_items(description,quantity,unit_price,total)')
-    .eq('camper_id', camperId)
-    .order('due_date', { ascending: true })
-  if (invoiceError) throw invoiceError
-
-  const invoiceRows = (invoices || []) as PriorLotRentInvoice[]
-  const schedule = buildRenewalRentSchedule(
+  const [invoiceRows, documentResult] = await Promise.all([
+    loadRenewalRentInvoices(client, camperId),
+    client.from('documents').select('file_url').eq('id', documentId).eq('camper_id', camperId).single(),
+  ])
+  if (documentResult.error) throw documentResult.error
+  const signedTerms = await loadStoredRenewalPayments(client, documentResult.data?.file_url)
+  const legacySchedule = signedTerms ? [] : buildRenewalRentSchedule(
     invoiceRows,
     renewalRow.contract_end_date,
     paymentPlan,
     annualRent,
   )
+  const schedule = signedTerms ? signedTerms.payments.map((payment) => ({
+    ...payment,
+    invoiceType: signedTerms.plan === 'quarterly' ? 'Quarterly Lot Rent' : 'Lot Rent',
+    items: [{ description: 'Lot Rent', quantity: 1, unit_price: payment.amount, total: payment.amount }],
+  })) : legacySchedule
+  let reviewReason: string | null = null
+  if (signedTerms) {
+    reviewReason = renewalInvoiceConflict(invoiceRows, signedTerms.contractEnd, signedTerms.payments)
+  } else if (legacySchedule.some((payment) => !hasExistingLotRentForTargetMonth(invoiceRows, payment.dueDate)) && annualRent > 0) {
+    const verified = prepareRenewalRentPayments(invoiceRows, renewalRow.contract_end_date, paymentPlan, annualRent)
+    reviewReason = verified.reviewReason
+    if (!reviewReason && verified.payments.some((payment, index) => payment.dueDate !== legacySchedule[index]?.dueDate)) {
+      reviewReason = 'Prior rent due dates differ from the dates calculated for this older renewal. Verify the dates with the camper before adding invoices.'
+    }
+  }
+  if (reviewReason) {
+    const { error } = await client.from('season_renewals').update({
+      automation_error: reviewReason,
+      last_automation_at: signedAt,
+    }).eq('id', renewalRow.id)
+    if (error) throw error
+    return { status: 'needs-rent-schedule-review', created: 0, skipped: 0, reason: reviewReason }
+  }
   let created = 0
   let skipped = 0
 

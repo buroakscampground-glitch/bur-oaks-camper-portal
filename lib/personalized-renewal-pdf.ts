@@ -1,4 +1,5 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib'
+import { isRenewalRentTerms, type RenewalRentPayment, type RenewalRentTerms } from './renewal-rent-schedule.ts'
 
 export type PersonalizedRenewalTerms = {
   camperName: string
@@ -8,6 +9,7 @@ export type PersonalizedRenewalTerms = {
   renewalEnd: string
   annualRent: number
   paymentPlan: 'semiannual' | 'quarterly'
+  payments?: RenewalRentPayment[]
 }
 
 export type PersonalizedRenewalCompletion = {
@@ -20,13 +22,24 @@ const green = rgb(0.08, 0.28, 0.17)
 const gold = rgb(0.69, 0.48, 0.16)
 const ink = rgb(0.11, 0.12, 0.11)
 const muted = rgb(0.35, 0.37, 0.35)
+export const scheduledRenewalPdfSuffix = '-Personalized-Renewal-with-dates.pdf'
+const scheduleSubjectPrefix = 'Bur Oaks renewal payment dates v1: '
+
+export async function readPersonalizedRenewalPayments(bytes: Uint8Array | ArrayBuffer): Promise<RenewalRentTerms> {
+  const pdf = await PDFDocument.load(bytes)
+  const subject = pdf.getSubject() || ''
+  if (!subject.startsWith(scheduleSubjectPrefix)) throw new Error('The signed renewal payment dates could not be verified.')
+  const terms: unknown = JSON.parse(subject.slice(scheduleSubjectPrefix.length))
+  if (!isRenewalRentTerms(terms)) throw new Error('The signed renewal payment dates could not be verified.')
+  return terms
+}
 
 function money(value: number) {
   return value.toLocaleString('en-US', { style: 'currency', currency: 'USD' })
 }
 
 function dateLabel(value: string) {
-  return new Date(`${value}T12:00:00`).toLocaleDateString('en-US', {
+  return new Date(`${value}T12:00:00Z`).toLocaleDateString('en-US', {
     month: 'long', day: 'numeric', year: 'numeric', timeZone: 'America/Chicago',
   })
 }
@@ -108,6 +121,16 @@ export async function createPersonalizedRenewalPdf(
   if (!Number.isFinite(terms.annualRent) || terms.annualRent <= 0) throw new Error('A valid annual lot rent is required.')
 
   const pdf = await PDFDocument.create()
+  const paymentTerms = terms.payments ? {
+    contractEnd: terms.currentAgreementEnd,
+    plan: terms.paymentPlan,
+    annualRent: terms.annualRent,
+    payments: terms.payments,
+  } : null
+  if (paymentTerms) {
+    if (!isRenewalRentTerms(paymentTerms)) throw new Error('The renewal payment dates or amounts could not be verified.')
+    pdf.setSubject(scheduleSubjectPrefix + JSON.stringify(paymentTerms))
+  }
   const page = pdf.addPage([612, 792])
   const regular = await pdf.embedFont(StandardFonts.Helvetica)
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold)
@@ -128,7 +151,7 @@ export async function createPersonalizedRenewalPdf(
     ['Current agreement ends', dateLabel(terms.currentAgreementEnd)],
     ['Renewal term', `${dateLabel(terms.renewalStart)} through ${dateLabel(terms.renewalEnd)}`],
     ['Annual lot rent', money(terms.annualRent)],
-    ['Payment schedule', terms.paymentPlan === 'quarterly'
+    ['Payment schedule', paymentTerms ? `${paymentTerms.payments.length} installments. See page 2 for dates and amounts.` : terms.paymentPlan === 'quarterly'
       ? `Four payments of ${money(terms.annualRent / 4)}`
       : `Two payments of ${money(terms.annualRent / 2)}`],
   ]
@@ -160,6 +183,25 @@ export async function createPersonalizedRenewalPdf(
   page.drawText('Date', { x: 420, y: decisionY - 84, size: 7.5, font: regular, color: muted })
 
   page.drawText('Dawn  |  Bur Oaks Resort, Inc.', { x, y: 30, size: 8.5, font: regular, color: muted })
+  if (paymentTerms) {
+    const schedulePage = pdf.addPage([612, 792])
+    schedulePage.drawRectangle({ x: 0, y: 704, width: 612, height: 88, color: green })
+    schedulePage.drawText('BUR OAKS RESORT, INC.', { x, y: 743, size: 19, font: serif, color: rgb(1, 1, 1) })
+    schedulePage.drawText('Lot rent installment schedule', { x, y: 665, size: 22, font: serif, color: green })
+    schedulePage.drawText(`Lot ${terms.lotNumber} | ${terms.camperName}`, { x, y: 638, size: 11, font: regular, color: muted, maxWidth: width })
+    schedulePage.drawText('DUE DATE', { x, y: 586, size: 9, font: bold, color: muted })
+    schedulePage.drawText('AMOUNT', { x: 425, y: 586, size: 9, font: bold, color: muted })
+    paymentTerms.payments.forEach((payment, index) => {
+      const rowY = 552 - index * 44
+      schedulePage.drawLine({ start: { x, y: rowY + 19 }, end: { x: x + width, y: rowY + 19 }, thickness: 0.7, color: gold })
+      schedulePage.drawText(dateLabel(payment.dueDate), { x, y: rowY, size: 13, font: regular, color: ink })
+      schedulePage.drawText(money(payment.amount), { x: 425, y: rowY, size: 13, font: bold, color: green })
+    })
+    const totalY = 552 - paymentTerms.payments.length * 44
+    schedulePage.drawText('Annual lot rent', { x, y: totalY, size: 13, font: bold, color: ink })
+    schedulePage.drawText(money(paymentTerms.annualRent), { x: 425, y: totalY, size: 13, font: bold, color: green })
+    schedulePage.drawText('Page 2 of 2', { x, y: 30, size: 8.5, font: regular, color: muted })
+  }
   const bytes = await pdf.save()
   return completion ? stampPersonalizedRenewalPdf(bytes, completion) : bytes
 }

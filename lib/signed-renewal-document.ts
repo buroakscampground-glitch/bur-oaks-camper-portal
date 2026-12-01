@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { stampPersonalizedRenewalPdf } from './personalized-renewal-pdf'
+import { readPersonalizedRenewalPayments, scheduledRenewalPdfSuffix, stampPersonalizedRenewalPdf } from './personalized-renewal-pdf.ts'
 
 function storedDocumentLocation(fileUrl: unknown) {
   let bucket = 'camper-documents'
@@ -20,6 +20,14 @@ function storedDocumentLocation(fileUrl: unknown) {
     throw new Error('Unsupported renewal document location.')
   }
   return { bucket, objectPath }
+}
+
+export async function loadStoredRenewalPayments(client: SupabaseClient, fileUrl: unknown) {
+  if (!String(fileUrl || '').split('?')[0].endsWith(scheduledRenewalPdfSuffix)) return null
+  const { bucket, objectPath } = storedDocumentLocation(fileUrl)
+  const { data, error } = await client.storage.from(bucket).download(objectPath)
+  if (error || !data) throw new Error('The renewal payment dates could not be loaded.')
+  return readPersonalizedRenewalPayments(await data.arrayBuffer())
 }
 
 export async function finalizeStoredPersonalizedRenewal(args: {

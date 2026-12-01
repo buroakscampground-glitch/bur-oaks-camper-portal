@@ -24,6 +24,8 @@ export type ContinuedRentInstallment = {
 }
 
 export type RentPaymentPlan = 'quarterly' | 'semiannual'
+export type RenewalRentPayment = { dueDate: string; amount: number }
+export type RenewalRentTerms = { contractEnd: string; plan: RentPaymentPlan; annualRent: number; payments: RenewalRentPayment[] }
 
 function isDate(value: unknown): value is string {
   return /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))
@@ -152,6 +154,83 @@ function splitMoney(total: number, installments: number) {
   const remainder = totalCents - baseCents * installments
   return Array.from({ length: installments }, (_, index) =>
     Number(((baseCents + (index < remainder ? 1 : 0)) / 100).toFixed(2)))
+}
+
+export function prepareRenewalRentPayments(
+  invoices: PriorLotRentInvoice[],
+  contractEnd: string,
+  plan: RentPaymentPlan,
+  annualRent: number,
+): { payments: RenewalRentPayment[]; reviewReason: string | null } {
+  if (!isDate(contractEnd) || !Number.isFinite(annualRent) || annualRent <= 0) {
+    return { payments: [], reviewReason: 'Verify the annual rent and contract date before sending this renewal.' }
+  }
+  const count = plan === 'quarterly' ? 4 : 2
+  const spacing = 12 / count
+  const month = (date: string) => date.slice(0, 7)
+  const renewalMonth = month(contractEnd)
+  const priorStart = month(addYearsToDate(contractEnd, -1))
+  const existing = invoices.filter((invoice) => isLotRentInvoice(invoice) && isDate(invoice.due_date) &&
+    !['cancelled', 'canceled', 'void', 'refunded'].includes(String(invoice.status || '').trim().toLowerCase()))
+  const priorDates = existing
+    .map((invoice) => String(invoice.due_date))
+    .filter((date) => month(date) >= priorStart && month(date) < renewalMonth)
+    .sort()
+  const defaultDates = Array.from({ length: count }, (_, index) =>
+    normalizeLotRentDueDate(addMonthsToDate(contractEnd, index * spacing)))
+  const visualPlan = plan === 'quarterly' ? 'quarterly' : 'twice-yearly'
+  const conflict = {
+    payments: [],
+    reviewReason: `The saved ${visualPlan} plan and prior rent due dates differ. Verify the recurring due dates before sending new rent terms.`,
+  }
+  const verifiedCadence = priorDates.length === count && priorDates.every((date, index) =>
+    month(date) === month(addMonthsToDate(priorDates[0], index * spacing)))
+  const carriedDates = priorDates.map((date) => addYearsToDate(date, 1))
+  if (!verifiedCadence && carriedDates.some((date) => !defaultDates.includes(date))) return conflict
+  if (new Set(priorDates.map(month)).size !== priorDates.length || priorDates.length > count) return conflict
+
+  const dates = verifiedCadence ? carriedDates : defaultDates
+  const payments = splitMoney(annualRent, count).map((amount, index) => ({ dueDate: dates[index], amount }))
+  const reviewReason = renewalInvoiceConflict(invoices, contractEnd, payments)
+  return reviewReason ? { payments: [], reviewReason } : { payments, reviewReason: null }
+}
+
+export function renewalInvoiceConflict(invoices: PriorLotRentInvoice[], contractEnd: string, payments: RenewalRentPayment[]) {
+  const startMonth = contractEnd.slice(0, 7)
+  const endMonth = addYearsToDate(contractEnd, 1).slice(0, 7)
+  const billedDates = new Set<string>()
+  for (const invoice of invoices) {
+    const date = String(invoice.due_date)
+    if (!isLotRentInvoice(invoice) || !isDate(date) || date.slice(0, 7) < startMonth || date.slice(0, 7) >= endMonth) continue
+    if (['cancelled', 'canceled', 'void', 'refunded'].includes(String(invoice.status || '').trim().toLowerCase())) {
+      if (payments.some((payment) => payment.dueDate.slice(0, 7) === date.slice(0, 7))) {
+        return 'A rent invoice on this schedule was closed. Review it before creating any new invoices.'
+      }
+      continue
+    }
+    const payment = payments.find((item) => item.dueDate === date)
+    const originalAmount = money(invoice.subtotal) || money(Number(invoice.total_due || 0) - Number(invoice.late_fee || 0))
+    if (!payment || payment.amount !== originalAmount || billedDates.has(date)) {
+      return 'A posted rent invoice differs from the proposed renewal schedule. Review it before creating any new invoices.'
+    }
+    billedDates.add(date)
+  }
+  return null
+}
+
+export function isRenewalRentTerms(value: unknown): value is RenewalRentTerms {
+  if (!value || typeof value !== 'object') return false
+  const terms = value as RenewalRentTerms
+  if (!isDate(terms.contractEnd) || !['quarterly', 'semiannual'].includes(terms.plan) ||
+    !Number.isFinite(terms.annualRent) || terms.annualRent <= 0 || !Array.isArray(terms.payments)) return false
+  const count = terms.plan === 'quarterly' ? 4 : 2
+  const amounts = splitMoney(terms.annualRent, count)
+  const startMonth = terms.contractEnd.slice(0, 7)
+  const endMonth = addYearsToDate(terms.contractEnd, 1).slice(0, 7)
+  return terms.payments.length === count && terms.payments.every((payment, index) =>
+    payment && isDate(payment.dueDate) && payment.amount === amounts[index] &&
+    payment.dueDate.slice(0, 7) >= startMonth && payment.dueDate.slice(0, 7) < endMonth &&
+    payment.dueDate.slice(0, 7) === addMonthsToDate(terms.payments[0].dueDate, index * (12 / count)).slice(0, 7))
 }
 
 export function buildRenewalRentSchedule(

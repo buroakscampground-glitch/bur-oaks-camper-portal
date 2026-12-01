@@ -4,7 +4,8 @@ import { todayInCentral } from '../../../lib/invoice-texting'
 import { sendNonRenewalLetter } from '../../../lib/nonrenewal-letter'
 import { reconcileRenewalsWithDocuments } from '../../../lib/renewal-document-reconciliation'
 import { hasSecureRenewalSignature } from '../../../lib/renewal-signature'
-import { continueSignedRenewalRentSchedule } from '../../../lib/renewal-rent-schedule-service'
+import { continueSignedRenewalRentSchedule, loadRenewalRentInvoices } from '../../../lib/renewal-rent-schedule-service'
+import { prepareRenewalRentPayments } from '../../../lib/renewal-rent-schedule'
 import { isDocumentDeliveryExcluded } from '../../../lib/document-delivery-exemptions'
 import { isOperationalCamper } from '../../../lib/camper-records'
 import { isLotRentInvoice, normalizeLotRentDueDate } from '../../../lib/renewal-rent-schedule'
@@ -190,6 +191,23 @@ export async function POST(request: Request) {
   const rentPaymentPlan = body.rentPaymentPlan === 'quarterly' || body.rentPaymentPlan === 'semiannual'
     ? body.rentPaymentPlan
     : camper.rent_payment_plan === 'quarterly' ? 'quarterly' : 'semiannual'
+  const submittedAnnualRent = Number(body.annualRent)
+  const annualRent = Number.isFinite(submittedAnnualRent) && submittedAnnualRent > 0
+    ? Math.round(submittedAnnualRent * 100) / 100
+    : 0
+  const annualDate = body.annualMonth && body.annualDay
+    ? nextAnnualDate(body.annualMonth, body.annualDay)
+    : existing?.contract_end_date || null
+
+  if (action === 'approve' && annualRent > 0 && annualDate) {
+    try {
+      const history = await loadRenewalRentInvoices(context.admin, String(camper.id))
+      const prepared = prepareRenewalRentPayments(history, annualDate, rentPaymentPlan, annualRent)
+      if (prepared.reviewReason) return NextResponse.json({ error: prepared.reviewReason }, { status: 409 })
+    } catch {
+      return NextResponse.json({ error: 'The rent invoice history could not be verified. Try again before approving.' }, { status: 503 })
+    }
+  }
   if (camper.rent_payment_plan !== rentPaymentPlan) {
     const { error: planError } = await context.admin.rpc('update_camper_profile_audited', {
       p_camper_id: camper.id,
@@ -202,10 +220,6 @@ export async function POST(request: Request) {
     }
     camper.rent_payment_plan = rentPaymentPlan
   }
-  const submittedAnnualRent = Number(body.annualRent)
-  const annualRent = Number.isFinite(submittedAnnualRent) && submittedAnnualRent > 0
-    ? Math.round(submittedAnnualRent * 100) / 100
-    : 0
 
   if (action === 'confirm-signature-exempt') {
     const policies = await loadActiveAccountPolicies(context.admin)
@@ -476,10 +490,6 @@ export async function POST(request: Request) {
   }
 
   const status = typeof body.status === 'string' && validStatuses.has(body.status) ? body.status : existing?.status || 'Not Started'
-  const annualDate = body.annualMonth && body.annualDay
-    ? nextAnnualDate(body.annualMonth, body.annualDay)
-    : existing?.contract_end_date || null
-
   if (action === 'save' && !annualDate) {
     return NextResponse.json({ error: 'Choose the annual contract month and day.' }, { status: 400 })
   }

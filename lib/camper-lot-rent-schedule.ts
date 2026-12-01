@@ -3,7 +3,7 @@ import { hasAccountPolicy, loadActiveAccountPolicies, type AccountPolicy } from 
 import { isOperationalCamper } from './camper-records.ts'
 import { daysUntilDate, FIRST_INVOICE_NOTICE_DAYS, todayInCentral } from './invoice-reminder-schedule.ts'
 import { invoiceRecordedTotal, isInvoiceClosed, isInvoicePaid } from './invoice-balance.ts'
-import { addYearsToDate, isLotRentInvoice, normalizeLotRentDueDate, type PriorLotRentInvoice } from './renewal-rent-schedule.ts'
+import { addYearsToDate, isLotRentInvoice, normalizeLotRentDueDate, normalizeRentPaymentPlan, prepareRenewalRentPayments, type PriorLotRentInvoice } from './renewal-rent-schedule.ts'
 import { rentPaymentBreakdown } from './rent-payment-summary.ts'
 
 export type LotRentScheduleEntry = {
@@ -78,14 +78,27 @@ export function buildCamperLotRentSchedule(
     const currentStart = term.contract_start_date && term.contract_start_date >= anniversary && term.contract_start_date < end && dateOnly.test(term.contract_start_date)
       ? term.contract_start_date
       : anniversary
-    const termStarts = termStatus === 'renewing' ? [currentStart, end] : [currentStart]
-    for (const start of termStarts) {
-      const plan = rentPaymentBreakdown(term.annual_rent, term.rent_payment_plan || camper.rent_payment_plan, start)
-      for (const part of plan?.payments || []) {
-        if (part.dueDate < today || (start === currentStart && part.dueDate >= end) ||
-          hasRentInvoiceForInstallment(rentInvoices, part.dueDate)) continue
-        entries.push({ dueDate: part.dueDate, amount: part.amount, invoiceId: null, status: 'scheduled' })
-      }
+    const plan = normalizeRentPaymentPlan(term.rent_payment_plan || camper.rent_payment_plan)
+    const startMonth = currentStart.slice(0, 7)
+    const endMonth = end.slice(0, 7)
+    const priorStart = addYearsToDate(currentStart, -1).slice(0, 7)
+    const hasEarlierRent = rentInvoices.some((invoice) => {
+      const month = String(invoice.due_date || '').slice(0, 7)
+      return month >= priorStart && month < startMonth
+    })
+    const original = rentPaymentBreakdown(term.annual_rent, plan, currentStart)?.payments || []
+    const currentBills = rentInvoices.filter((invoice) => {
+      const month = String(invoice.due_date || '').slice(0, 7)
+      return month >= startMonth && month < endMonth && !isInvoiceClosed({ status: String(invoice.status || '') })
+    })
+    const proposed = hasEarlierRent
+      ? prepareRenewalRentPayments(rentInvoices, currentStart, plan, Number(term.annual_rent)).payments
+      : currentBills.every((invoice) => original.some((payment) => hasRentInvoiceForInstallment([invoice], payment.dueDate))) ? original : []
+    // Renewal offers are represented by their real invoice dates once signed.
+    // The current-term estimate can only supplement a consistent ledger.
+    for (const part of proposed) {
+      if (part.dueDate < today || part.dueDate >= end || hasRentInvoiceForInstallment(rentInvoices, part.dueDate)) continue
+      entries.push({ dueDate: part.dueDate, amount: part.amount, invoiceId: null, status: 'scheduled' })
     }
   }
   return entries.sort((left, right) => left.dueDate.localeCompare(right.dueDate))

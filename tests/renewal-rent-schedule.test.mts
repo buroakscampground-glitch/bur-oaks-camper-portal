@@ -7,6 +7,8 @@ import {
   buildRenewalRentSchedule,
   hasExistingLotRentForTargetMonth,
   normalizeLotRentDueDate,
+  prepareRenewalRentPayments,
+  renewalInvoiceConflict,
 } from '../lib/renewal-rent-schedule.ts'
 
 test('lot rent due dates follow the first-half versus second-half contract rule', () => {
@@ -135,4 +137,38 @@ test('void rent does not block a replacement installment in the same month', () 
   assert.equal(hasExistingLotRentForTargetMonth([
     { invoice_type: 'Lot Rent', due_date: '2027-10-01', status: 'void' },
   ], '2027-10-10'), false)
+})
+
+const rentInvoice = (due_date: string, subtotal = 375, status = 'sent') =>
+  ({ invoice_type: 'Lot Rent', due_date, subtotal, status })
+
+test('a verified quarterly cadence preserves each due date even when the anniversary would move the months', () => {
+  const invoices = ['2026-07-25', '2026-10-25', '2027-01-25', '2027-04-25'].map((date) => rentInvoice(date))
+  const result = prepareRenewalRentPayments(invoices, '2027-07-30', 'quarterly', 1600.01)
+  assert.equal(result.reviewReason, null)
+  assert.deepEqual(result.payments, [
+    { dueDate: '2027-07-25', amount: 400.01 }, { dueDate: '2027-10-25', amount: 400 },
+    { dueDate: '2028-01-25', amount: 400 }, { dueDate: '2028-04-25', amount: 400 },
+  ])
+})
+
+test('a verified twice-yearly schedule keeps both due months instead of resetting to contract anniversary', () => {
+  const invoices = ['2026-06-01', '2026-12-01'].map((date) => rentInvoice(date, 750))
+  const result = prepareRenewalRentPayments(invoices, '2027-03-12', 'semiannual', 1500)
+  assert.deepEqual(result.payments.map((payment) => payment.dueDate), ['2027-06-01', '2027-12-01'])
+  assert.equal(result.reviewReason, null)
+})
+
+test('a quarterly ledger cannot silently convert to twice-yearly, and partial conflicting dates are held', () => {
+  const invoices = ['2026-06-01', '2026-09-01', '2026-12-01', '2027-03-01'].map((date) => rentInvoice(date))
+  assert.match(prepareRenewalRentPayments(invoices, '2027-06-01', 'semiannual', 1500).reviewReason || '', /twice-yearly/)
+  assert.match(prepareRenewalRentPayments(invoices.slice(0, 1), '2027-03-12', 'semiannual', 1500).reviewReason || '', /prior rent due dates differ/)
+})
+
+test('prior credits preserve a posted installment and conflicting or closed bills stop any new issuance', () => {
+  const schedule = prepareRenewalRentPayments([], '2027-06-01', 'semiannual', 1500).payments
+  assert.equal(renewalInvoiceConflict([{ ...rentInvoice('2027-06-01', 750, 'paid'), total_due: 500 }], '2027-06-01', schedule), null)
+  assert.match(renewalInvoiceConflict([rentInvoice('2027-07-01', 750)], '2027-06-01', schedule) || '', /differs/)
+  assert.match(renewalInvoiceConflict([rentInvoice('2027-06-01', 750, 'void')], '2027-06-01', schedule) || '', /closed/)
+  assert.match(renewalInvoiceConflict([rentInvoice('2027-06-01', 750), rentInvoice('2027-06-01', 750)], '2027-06-01', schedule) || '', /differs/)
 })
