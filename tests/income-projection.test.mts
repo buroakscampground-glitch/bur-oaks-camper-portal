@@ -221,6 +221,32 @@ test('default lot-rent projection uses real invoice due dates and ignores voided
   assert.equal(result.scheduledRentSites, 2)
 })
 
+test('a signed rolling term stays complete when a prior-term payment falls in the same calendar year', () => {
+  const result = buildIncomeProjection({
+    sites: [{ lotNumber: '12', camperIds: ['a'], annualLotRent: 1500, rentPaymentPlan: 'semiannual' }],
+    renewals: [{
+      camper_id: 'a', lot_number: '12', contract_end_date: '2027-03-25', status: 'Renewing',
+      annual_rent: 1500, rent_payment_plan: 'semiannual',
+      signed_document: { signed_at: '2026-11-25T15:00:00Z', signature_status: 'signed' },
+    }],
+    readings: [],
+    invoices: [
+      { camper_id: 'a', invoice_type: 'Lot Rent', due_date: '2026-10-01', total_due: 375, status: 'paid' },
+      { camper_id: 'a', invoice_type: 'Lot Rent', due_date: '2027-01-01', total_due: 375, status: 'sent' },
+      { camper_id: 'a', invoice_type: 'Lot Rent', due_date: '2027-04-01', total_due: 750, status: 'sent' },
+      { camper_id: 'a', invoice_type: 'Lot Rent', due_date: '2027-10-01', total_due: 750, status: 'sent' },
+    ],
+    associationFee: 0,
+    fallbackAssociationMonth: 1,
+    projectionYear: 2027,
+    lotRentTiming: 'contract',
+  })
+
+  assert.equal(result.annualPostedRent, 1875)
+  assert.equal(result.annualEstimatedRent, 0)
+  assert.deepEqual(result.rentSchedulesToReview, [])
+})
+
 test('newest electric season receives more weight as current readings are entered', () => {
   const result = buildIncomeProjection({
     sites: [{ lotNumber: '18', camperIds: ['camper-18'], annualLotRent: 0 }],

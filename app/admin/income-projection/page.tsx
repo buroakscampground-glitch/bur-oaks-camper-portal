@@ -86,7 +86,7 @@ export default function AdminIncomeProjectionPage() {
         supabase.from('lots').select('lot_number,lot_rent_amount'),
         readProjectionPages((from, to) => supabase.from('electric_readings').select('camper_id,reading_date,kwh_used,amount_due').order('id').range(from, to)),
         readProjectionPages((from, to) => supabase.from('invoices').select('camper_id,invoice_type,due_date,created_at,total_due,subtotal,late_fee,status,paid_at').order('id').range(from, to)),
-        supabase.from('season_renewals').select('camper_id,lot_number,contract_start_date,contract_end_date,rent_payment_plan,status'),
+        supabase.from('season_renewals').select('camper_id,lot_number,contract_start_date,contract_end_date,rent_payment_plan,annual_rent,status,signed_document:documents!season_renewals_renewal_document_id_fkey(signed_at,signature_status)'),
         supabase.from('camper_account_policies').select('*').eq('active', true),
       ])
 
@@ -342,7 +342,7 @@ export default function AdminIncomeProjectionPage() {
                 <tfoot><tr><td>YEAR TOTAL</td><td>{formatMoney(projection.annualPostedRent)}</td><td>{formatMoney(projection.annualEstimatedRent)}</td><td>{formatMoney(projection.annualPostedRent + projection.annualEstimatedRent)}</td></tr></tfoot>
               </table>
             </div>
-            <p className="income-projection-note">Estimates follow recorded due dates and each site’s saved payment plan. A new camper’s confirmed start date sets the twice-yearly schedule.</p>
+            <p className="income-projection-note">Rent is checked within each signed 12-month term and reported by the month due. Estimates follow recorded dates and saved payment plans.</p>
             {projection.rentSchedulesToReview.length > 0 && (
               <details className="income-projection-rent-review">
                 <summary>{projection.rentSchedulesToReview.length} schedules to review</summary>

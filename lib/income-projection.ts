@@ -40,6 +40,8 @@ export type ProjectionRenewal = {
   contract_end_date?: string | null
   contract_start_date?: string | null
   rent_payment_plan?: string | null
+  annual_rent?: number | string | null
+  signed_document?: { signed_at?: string | null; signature_status?: string | null } | null
   status?: string | null
 }
 
@@ -154,6 +156,24 @@ function estimateUnpostedRent(
   const isClosed = (invoice: ProjectionInvoice) => closedInvoiceStatuses.has(String(invoice.status || '').trim().toLowerCase())
   const principal = (invoice: ProjectionInvoice) => Math.round(100 *
     (Number(invoice.subtotal) || (Number(invoice.total_due) - Number(invoice.late_fee || 0))))
+  const signed = renewal?.status === 'Renewing' && renewal.signed_document?.signature_status === 'signed'
+  if (signed && renewal?.signed_document?.signed_at && renewal.rent_payment_plan && renewal.annual_rent) {
+    if (renewal.rent_payment_plan !== site.rentPaymentPlan) return omit('The signed renewal and the saved payment plan disagree.')
+    // A camper can sign ahead of the next term. The rent window follows the
+    // agreed renewal date and may cross January 1.
+    const signedStart = normalizeLotRentDueDate(contractEnd || renewal.signed_document.signed_at.slice(0, 10))
+    const signedEnd = addYearsToDate(signedStart, 1)
+    if (signedStart && signedStart < `${year + 1}-01-01` && signedEnd > `${year}-01-01`) {
+      const signedTerms = rentPaymentBreakdown(renewal.annual_rent, renewal.rent_payment_plan)
+      const signedBills = invoices.filter((invoice) => !isClosed(invoice) && invoice.due_date &&
+        invoice.due_date >= signedStart && invoice.due_date < signedEnd)
+        .sort((left, right) => String(left.due_date).localeCompare(String(right.due_date)))
+      const complete = signedTerms?.payments.length === signedBills.length && signedBills.every((invoice, index) =>
+        principal(invoice) === Math.round(signedTerms.payments[index].amount * 100) &&
+        invoice.due_date?.slice(0, 7) === addMonthsToDate(String(signedBills[0].due_date), index * spacing).slice(0, 7))
+      return omit(complete ? null : 'Check the signed term against its posted rent installments.')
+    }
+  }
   const phaseOf = (invoice: ProjectionInvoice) => (recordMonth(invoice.due_date) ?? -1) % spacing
   const current = byDueYear(year)
   const posted = current.filter((invoice) => !isClosed(invoice))
@@ -420,7 +440,7 @@ export function buildIncomeProjection(options: ProjectionOptions) {
   const renewalByCamper = new Map<string, ProjectionRenewal>()
   const renewalByLot = new Map<string, ProjectionRenewal>()
   for (const renewal of renewals) {
-    if (!renewal.contract_end_date) continue
+    if (!renewal.contract_end_date && !renewal.signed_document?.signed_at) continue
     if (renewal.camper_id) renewalByCamper.set(String(renewal.camper_id), renewal)
     const renewalLot = normalizeLot(renewal.lot_number)
     if (renewalLot) renewalByLot.set(renewalLot, renewal)
