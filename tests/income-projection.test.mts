@@ -199,6 +199,36 @@ test('posted income follows exact 2027 due months regardless of forecast assumpt
   assert.equal(result.actualTotal, 0)
 })
 
+test('reconciles occupied sites with saved annual rates and shows the span of prior portal invoices', () => {
+  const result = buildIncomeProjection({
+    sites: [
+      { lotNumber: '1', camperIds: ['a'], annualLotRent: 1500 },
+      { lotNumber: '2', camperIds: ['b'], annualLotRent: 0 },
+      { lotNumber: '3', camperIds: ['c'], annualLotRent: 1500, lotRentExempt: true },
+    ],
+    readings: [],
+    invoices: [
+      { camper_id: 'a', invoice_type: 'Lot Rent', due_date: '2026-09-01', total_due: 375, status: 'paid' },
+      { camper_id: 'a', invoice_type: 'Lot Rent', due_date: '2026-12-01', total_due: 375, status: 'sent' },
+      { camper_id: 'b', invoice_type: 'Lot Rent', due_date: '2027-02-01', total_due: 400, status: 'sent' },
+      { camper_id: 'a', invoice_type: 'Association Fee', due_date: '2027-04-01', total_due: 250, status: 'sent' },
+    ],
+    associationFee: 250,
+    fallbackAssociationMonth: 1,
+    projectionYear: 2027,
+  })
+
+  assert.equal(result.savedAnnualRent, 1500)
+  assert.equal(result.sitesWithSavedRent, 1)
+  assert.deepEqual(result.sitesMissingSavedRent, ['2'])
+  assert.equal(result.rentExemptSites, 1)
+  assert.equal(result.annualPostedRent, 400)
+  assert.equal(result.annualAssociation, 250)
+  assert.equal(result.months[1].association, 0)
+  assert.equal(result.months[3].association, 250)
+  assert.deepEqual(result.previousYearRent, { amount: 750, firstDue: '2026-09-01', lastDue: '2026-12-01' })
+})
+
 test('mature payment outcomes gently teach the expected collection forecast', () => {
   const invoices = [
     ...Array.from({ length: 5 }, (_, index) => ({

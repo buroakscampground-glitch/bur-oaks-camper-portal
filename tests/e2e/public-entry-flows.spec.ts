@@ -1158,6 +1158,11 @@ test('income projection opens directly to 2027 and includes the second page of p
   test.skip(testInfo.project.name !== 'phone-360', 'One phone width covers the 2027 billing schedule.')
   const synthetic = await installSyntheticAdminSession(page)
   synthetic.recoverReads()
+  await page.route(/\/rest\/v1\/lots\?/, (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify([{ lot_number: 'TEST', lot_rent_amount: 1500 }]),
+  }))
   const invoiceOffsets: number[] = []
   await page.route(/\/rest\/v1\/(campers|invoices)\?/, async (route) => {
     const url = new URL(route.request().url())
@@ -1176,6 +1181,10 @@ test('income projection opens directly to 2027 and includes the second page of p
   })
   await page.goto('/admin/income-projection?year=2027')
   await expect(page.getByRole('heading', { name: '2027 income projection', exact: true })).toBeVisible()
+  const occupancy = page.getByRole('region', { name: 'Occupancy and annual rent' })
+  await expect(occupancy.getByText('$1,500.00 annual rent at saved rates')).toBeVisible()
+  await expect(occupancy.getByText('$750.00 in 2027 rent invoices')).toBeVisible()
+  await expect(page.getByLabel('Posted association fees')).toHaveValue('$250.00')
   const dueDates = page.getByRole('region', { name: 'Rent and association by due date' })
   await expect(dueDates.getByRole('row', { name: /January/ })).toContainText('$750.00')
   await expect(dueDates.getByRole('row', { name: /February/ })).toContainText('$250.00')

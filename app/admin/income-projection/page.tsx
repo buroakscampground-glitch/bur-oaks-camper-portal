@@ -20,9 +20,8 @@ import {
 } from 'lucide-react'
 import { supabase } from '../../../lib/supabase'
 import { isOperationalCamper } from '../../../lib/camper-records'
-import { isLotRentExemptCamper } from '../../../lib/billing-exemptions'
+import { hasAccountPolicy, type AccountPolicy } from '../../../lib/account-policies'
 import { buildIncomeProjection, projectionMonths, type ProjectionSite } from '../../../lib/income-projection'
-import type { AccountPolicy } from '../../../lib/account-policies'
 
 const categoryColors = {
   lotRent: '#315f3d',
@@ -42,6 +41,10 @@ function formatMoney(value: unknown, compact = false) {
 
 function csvCell(value: unknown) {
   return `"${String(value ?? '').replaceAll('"', '""')}"`
+}
+
+function formatDueDate(date: string) {
+  return new Date(`${date}T12:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })
 }
 
 async function readProjectionPages<T>(
@@ -109,7 +112,10 @@ export default function AdminIncomeProjectionPage() {
           lotRentExempt: false,
         }
         current.camperIds.push(String(camper.id))
-        current.lotRentExempt = current.lotRentExempt || isLotRentExemptCamper(camper, (policyResult.data || []) as AccountPolicy[])
+        const policies = (policyResult.data || []) as AccountPolicy[]
+        current.lotRentExempt = current.lotRentExempt ||
+          hasAccountPolicy(policies, 'lot_rent_exempt', camper) ||
+          hasAccountPolicy(policies, 'billing_disabled', camper)
         siteMap.set(key, current)
       }
 
@@ -190,9 +196,6 @@ export default function AdminIncomeProjectionPage() {
   const electricCoverage = projection.totalElectricSiteMonths
     ? Math.round((projection.exactElectricSiteMonths / projection.totalElectricSiteMonths) * 100)
     : 0
-  const learnedCollectionPercent = projection.annualGrossPotential
-    ? Math.round((projection.annualTotal / projection.annualGrossPotential) * 100)
-    : 100
   const learningHealth = message
     ? 'Refresh issue'
     : projection.paymentsLearned >= 10 && projection.electricReadingsLearned >= 24
@@ -205,6 +208,12 @@ export default function AdminIncomeProjectionPage() {
       ['Month', 'Expected Lot Rent', 'Expected Association', 'Expected Electric', 'Expected Collected Total', 'Gross Income Potential', 'Cash Collected Rent', 'Cash Collected Association', 'Cash Collected Electric', 'Cash Collected Total', 'Variance', 'Posted Lot Rent by Due Date', 'Posted Association by Due Date', 'Open Rent and Association Balance'],
       ...projection.months.map((month) => [month.label, month.lotRent, month.association, month.electric, month.total, month.grossTotal, month.actualLotRent, month.actualAssociation, month.actualElectric, month.actualTotal, month.variance, month.postedLotRent, month.postedAssociation, month.postedOpenBalance]),
       ['YEAR TOTAL', projection.annualLotRent, projection.annualAssociation, projection.annualElectric, projection.annualTotal, projection.annualGrossPotential, projection.actualLotRent, projection.actualAssociation, projection.actualElectric, projection.actualTotal, projection.actualTotal - projection.annualTotal, projection.annualPostedRent, projection.annualPostedAssociation, projection.annualPostedOpenBalance],
+      [],
+      ['Current occupied sites', sites.length],
+      ['Occupied sites with a saved annual rate', projection.sitesWithSavedRent],
+      ['Annual rent at saved rates', projection.savedAnnualRent],
+      ['Sites missing an annual rate', projection.sitesMissingSavedRent.join(', ')],
+      ['Rent-exempt sites', projection.rentExemptSites],
     ]
     const csv = rows.map((row) => row.map(csvCell).join(',')).join('\r\n')
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
@@ -247,6 +256,28 @@ export default function AdminIncomeProjectionPage() {
 
         {message && <p className="income-projection-message">{message}</p>}
 
+        <section className="income-projection-panel income-projection-confidence" aria-labelledby="income-occupancy-rent">
+          <header><div><h2 id="income-occupancy-rent">Occupancy and annual rent</h2></div></header>
+          <div>
+            <article><Landmark size={20} /><span><strong>{sites.length} occupied sites</strong>
+              <small>{projection.sitesWithSavedRent} saved annual rates · {projection.rentExemptSites} rent-exempt · {projection.sitesMissingSavedRent.length} rates to verify</small>
+            </span></article>
+            <article><CircleDollarSign size={20} /><span><strong>{formatMoney(projection.savedAnnualRent)} annual rent at saved rates</strong>
+              <small>Current rates for {projection.sitesWithSavedRent} occupied sites</small>
+            </span></article>
+            <article><CalendarRange size={20} /><span><strong>{formatMoney(projection.annualPostedRent)} in {projectionYear} rent invoices</strong>
+              <small>{projection.scheduledRentSites} of {sites.length} occupied sites have posted rent for {projectionYear}</small>
+            </span></article>
+          </div>
+          {projection.annualPostedAssociation > 0 && (
+            <p>Current annual rent at saved rates plus {projectionYear} posted association fees comes to <strong>{formatMoney(projection.savedAnnualRent + projection.annualPostedAssociation)}</strong> before electricity.</p>
+          )}
+          {projection.sitesMissingSavedRent.length > 0 && <p>Annual rates to verify for lots {projection.sitesMissingSavedRent.join(', ')}.</p>}
+          {projection.previousYearRent.firstDue && (
+            <p>The portal has <strong>{formatMoney(projection.previousYearRent.amount)} in {projectionYear - 1} rent invoices</strong> for the current occupied sites, with due dates from {formatDueDate(projection.previousYearRent.firstDue)} through {formatDueDate(projection.previousYearRent.lastDue)}.</p>
+          )}
+        </section>
+
         <section className="income-projection-controls" aria-label="Projection assumptions">
           <div>
             <small>PLANNING ASSUMPTIONS</small>
@@ -254,9 +285,13 @@ export default function AdminIncomeProjectionPage() {
             <p>Updates when payments or meter readings change{lastUpdated ? ` · Updated ${lastUpdated.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}{refreshing ? ' · Refreshing…' : ''}</p>
           </div>
           <label><span>Projection year</span><input type="number" min="2026" max="2100" value={projectionYear} onChange={(event) => setProjectionYear(Number(event.target.value || new Date().getFullYear()))} /></label>
-          <label><span>Association fee per site</span><div><i>$</i><input type="number" min="0" step="1" value={associationFee} onChange={(event) => setAssociationFee(Number(event.target.value || 0))} /></div></label>
+          {projection.usePostedAssociation
+            ? <label><span>Posted association fees</span><input disabled value={formatMoney(projection.annualPostedAssociation)} /></label>
+            : <label><span>Association fee per site</span><div><i>$</i><input type="number" min="0" step="1" value={associationFee} onChange={(event) => setAssociationFee(Number(event.target.value || 0))} /></div></label>}
           <label><span>Lot-rent projection</span><select value={lotRentTiming} onChange={(event) => setLotRentTiming(event.target.value as 'scheduled' | 'contract' | 'spread' | 'history')}><option value="scheduled">Actual invoice due dates</option><option value="contract">Planning estimate · contract quarter</option><option value="spread">Planning estimate · spread evenly</option><option value="history">Planning estimate · prior invoice month</option></select></label>
-          <label><span>One-time annual association fee month</span><select value={associationMonth} onChange={(event) => setAssociationMonth(Number(event.target.value))}>{projectionMonths.map((month, index) => <option value={index} key={month}>{month}</option>)}</select></label>
+          {projection.usePostedAssociation
+            ? <label><span>Association timing</span><input disabled value="Invoice due dates" /></label>
+            : <label><span>Planning association fee month</span><select value={associationMonth} onChange={(event) => setAssociationMonth(Number(event.target.value))}>{projectionMonths.map((month, index) => <option value={index} key={month}>{month}</option>)}</select></label>}
         </section>
 
         <section className="income-projection-panel income-projection-table-card" aria-labelledby="posted-due-dates">
@@ -287,7 +322,7 @@ export default function AdminIncomeProjectionPage() {
         </section>
 
         <section className="income-projection-kpis">
-          <article><span><BrainCircuit size={21} /></span><div><small>{projectionYear} LEARNED FORECAST</small><strong>{formatMoney(projection.annualTotal)}</strong><em>{formatMoney(projection.annualGrossPotential)} gross potential · {learnedCollectionPercent}% expected</em></div></article>
+          <article><span><BrainCircuit size={21} /></span><div><small>{projectionYear} {lotRentTiming === 'scheduled' ? 'FORECAST USING POSTED RENT' : 'PLANNING ESTIMATE'}</small><strong>{formatMoney(projection.annualTotal)}</strong><em>{formatMoney(projection.annualLotRent)} rent + {formatMoney(projection.annualAssociation)} association + {formatMoney(projection.annualElectric)} estimated electric</em></div></article>
           <article><span><CircleDollarSign size={21} /></span><div><small>{projectionYear} CASH COLLECTED</small><strong>{formatMoney(projection.actualTotal)}</strong><em>Only successfully paid invoices</em></div></article>
           <article><span><TrendingUp size={21} /></span><div><small>STRONGEST MONTH</small><strong>{strongestMonth.label}</strong><em>{formatMoney(strongestMonth.total)} projected</em></div></article>
           <article><span><TrendingDown size={21} /></span><div><small>SLIMMEST MONTH</small><strong>{slimmestMonth.label}</strong><em>{formatMoney(slimmestMonth.total)} projected</em></div></article>
@@ -387,7 +422,7 @@ export default function AdminIncomeProjectionPage() {
           </div>
         </section>
 
-        <p className="income-projection-note">The adaptive forecast is explainable: lot rent uses real invoice due dates by default, unsigned renewals remain unscheduled, recent electric seasons carry more weight, and pending ACH remains separate until it clears. Planning-only rent models remain available in the selector; the Association Fee is counted once per site in the selected month.</p>
+        <p className="income-projection-note">The default forecast uses posted rent and association amounts by invoice due date when available. Planning estimates follow the selected assumptions. Recent electric readings carry more weight, and pending ACH stays separate until it clears.</p>
       </div>
     </main>
   )

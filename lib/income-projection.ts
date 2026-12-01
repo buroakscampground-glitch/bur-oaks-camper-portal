@@ -211,6 +211,8 @@ export function buildIncomeProjection(options: ProjectionOptions) {
   let paymentsLearned = 0
   let scheduledRentInvoices = 0
   const scheduledRentSiteIds = new Set<string>()
+  const previousYearRent = { amount: 0, firstDue: '', lastDue: '' }
+  let postedAssociationInvoices = 0
   for (const invoice of invoices) {
     const lot = siteByCamper.get(String(invoice.camper_id || ''))
     if (!lot) continue
@@ -219,15 +221,22 @@ export function buildIncomeProjection(options: ProjectionOptions) {
     const category = invoiceCategory(invoice.invoice_type)
     if (!category || !Number.isFinite(amount) || amount < 0 || ['cancelled', 'canceled', 'void', 'refunded'].includes(status)) continue
     const dueMonth = recordMonth(invoice.due_date)
-    if (dueMonth !== null && Number(String(invoice.due_date || '').slice(0, 4)) === projectionYear) {
+    const dueYear = Number(String(invoice.due_date || '').slice(0, 4))
+    if (dueMonth !== null && dueYear === projectionYear) {
       if (category === 'lotRent') {
         months[dueMonth].postedLotRent += amount
         scheduledRentInvoices += 1
         scheduledRentSiteIds.add(lot)
       } else if (category === 'association') {
         months[dueMonth].postedAssociation += amount
+        postedAssociationInvoices += 1
       }
       if (category !== 'electric' && status !== 'paid') months[dueMonth].postedOpenBalance += amount
+    }
+    if (category === 'lotRent' && dueYear === projectionYear - 1 && dueMonth !== null && invoice.due_date) {
+      previousYearRent.amount += amount
+      if (!previousYearRent.firstDue || invoice.due_date < previousYearRent.firstDue) previousYearRent.firstDue = invoice.due_date
+      if (!previousYearRent.lastDue || invoice.due_date > previousYearRent.lastDue) previousYearRent.lastDue = invoice.due_date
     }
 
     if (status === 'processing') processingIncome += amount
@@ -285,9 +294,11 @@ export function buildIncomeProjection(options: ProjectionOptions) {
   let savedRentSites = 0
   let inferredRentSites = 0
   let contractDateMatches = 0
+  const usePostedAssociation = lotRentTiming === 'scheduled' && postedAssociationInvoices > 0
   if (lotRentTiming === 'scheduled') {
     for (const month of months) {
       month.lotRent = month.postedLotRent
+      if (usePostedAssociation) month.association = month.postedAssociation
     }
   }
 
@@ -352,7 +363,7 @@ export function buildIncomeProjection(options: ProjectionOptions) {
     if (historicAssociationMonth !== null) associationHistoryMatches += 1
     // The association fee is one campground-wide annual charge. Contract
     // anniversaries control quarterly rent, but never move or spread this fee.
-    months[fallbackAssociationMonth].association += associationFee
+    if (!usePostedAssociation) months[fallbackAssociationMonth].association += associationFee
 
     for (let monthIndex = 0; monthIndex < 12; monthIndex += 1) {
       const exactValues = readingValues.get(`${site.lotNumber}:${monthIndex}`) || []
@@ -394,6 +405,13 @@ export function buildIncomeProjection(options: ProjectionOptions) {
   const annualPostedRent = months.reduce((sum, month) => sum + month.postedLotRent, 0)
   const annualPostedAssociation = months.reduce((sum, month) => sum + month.postedAssociation, 0)
   const annualPostedOpenBalance = months.reduce((sum, month) => sum + month.postedOpenBalance, 0)
+  const billableSites = sites.filter((site) => !site.lotRentExempt)
+  const savedAnnualRent = billableSites.reduce((sum, site) =>
+    sum + (Number.isFinite(site.annualLotRent) && site.annualLotRent > 0 ? site.annualLotRent : 0), 0)
+  const sitesMissingSavedRent = billableSites
+    .filter((site) => !Number.isFinite(site.annualLotRent) || site.annualLotRent <= 0)
+    .map((site) => site.lotNumber)
+    .sort((left, right) => left.localeCompare(right, undefined, { numeric: true }))
 
   return {
     months,
@@ -409,6 +427,12 @@ export function buildIncomeProjection(options: ProjectionOptions) {
     annualPostedRent,
     annualPostedAssociation,
     annualPostedOpenBalance,
+    previousYearRent,
+    savedAnnualRent,
+    sitesWithSavedRent: billableSites.length - sitesMissingSavedRent.length,
+    sitesMissingSavedRent,
+    rentExemptSites: sites.length - billableSites.length,
+    usePostedAssociation,
     collectionRates,
     paymentsLearned,
     paymentObservations: Object.values(learningByCategory).reduce((sum, item) => sum + item.paidCount + item.matureUnpaidCount, 0),
