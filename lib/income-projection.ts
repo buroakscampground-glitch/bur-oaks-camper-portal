@@ -63,6 +63,8 @@ export type MonthlyIncomeProjection = {
   variance: number
   postedLotRent: number
   estimatedLotRent: number
+  continuingLotRent: number
+  assumedTimingLotRent: number
   postedAssociation: number
   postedOpenBalance: number
 }
@@ -75,7 +77,7 @@ type ProjectionOptions = {
   associationFee: number
   fallbackAssociationMonth: number
   projectionYear?: number
-  lotRentTiming?: 'scheduled' | 'contract' | 'spread' | 'history'
+  lotRentTiming?: 'scheduled' | 'continuing' | 'contract' | 'spread' | 'history'
   asOfDate?: string | Date
 }
 
@@ -131,6 +133,58 @@ function normalizeLot(value: unknown) {
 }
 
 const closedInvoiceStatuses = new Set(['cancelled', 'canceled', 'void', 'refunded'])
+const endingTenancyStatuses = new Set(['camper leaving', 'campground not renewing', 'lease canceled', 'lease cancelled'])
+
+function continuesUntil(renewal?: ProjectionRenewal) {
+  return endingTenancyStatuses.has(String(renewal?.status || '').trim().toLowerCase())
+    ? renewal?.contract_end_date || '' : null
+}
+
+function continuingRentPlan(site: ProjectionSite, invoices: ProjectionInvoice[], renewal: ProjectionRenewal | undefined, year: number) {
+  if (site.rentPaymentPlan === null) return { installments: [], assumedTiming: false, review: 'Active camper records disagree about the saved payment plan.' }
+  const end = continuesUntil(renewal)
+  if (end !== null && end < `${year}-01-01`) return { installments: [], assumedTiming: false, review: null }
+
+  const plan = site.rentPaymentPlan || 'semiannual'
+  const spacing = plan === 'quarterly' ? 3 : 6
+  const history = invoices.filter((invoice) => {
+    const date = invoice.due_date || ''
+    return /^\d{4}-\d{2}-\d{2}$/.test(date) && (recordMonth(date) !== null) &&
+      date >= `${year - 2}-01-01` && date < `${year + 1}-01-01` &&
+      (!site.camperSinceDate || date >= normalizeLotRentDueDate(site.camperSinceDate)) &&
+      !closedInvoiceStatuses.has(String(invoice.status || '').trim().toLowerCase())
+  }).sort((a, b) => String(a.due_date).localeCompare(String(b.due_date)))
+  const principal = (invoice: ProjectionInvoice) => Math.round(100 * (Number(invoice.subtotal) ||
+    (Number(invoice.total_due || 0) - Number(invoice.late_fee || 0))))
+  const phases = (bills: ProjectionInvoice[]) => new Set(bills.map((invoice) => Number(recordMonth(invoice.due_date)) % spacing))
+  const rate = renewal?.rent_payment_plan === plan && Number(renewal.annual_rent) > 0 ? Number(renewal.annual_rent) : site.annualLotRent
+  const principalValues = new Set(history.map(principal))
+  const priorAmount = [...principalValues][0] || 0
+  const repeating = history.some((invoice, index) => index > 0 && invoice.due_date?.slice(0, 7) ===
+    addMonthsToDate(String(history[index - 1].due_date), spacing).slice(0, 7))
+  const historicalRate = repeating && principalValues.size === 1 && priorAmount > 0 ? priorAmount * (12 / spacing) / 100 : 0
+  const assumedRate = !(rate > 0) && !historicalRate
+  const breakdown = rentPaymentBreakdown(rate > 0 ? rate : historicalRate || 1500, plan)!
+  const amounts = new Set(breakdown.payments.map((payment) => Math.round(payment.amount * 100)))
+  const matching = history.filter((invoice) => amounts.has(principal(invoice)))
+  const renewalMonth = String(renewal?.contract_end_date || '').slice(0, 7)
+  const signed = renewal?.signed_document?.signature_status === 'signed' && renewal?.rent_payment_plan === plan && renewalMonth
+    ? matching.filter((bill) => bill.due_date! >= `${renewalMonth}-01` && bill.due_date! < addMonthsToDate(`${renewalMonth}-01`, 12)) : []
+  const signedComplete = signed.length === breakdown.count && phases(signed).size === 1
+  const matchingPhase = phases(matching)
+  const assumedTiming = !signedComplete && matchingPhase.size !== 1
+  const fallback = normalizeLotRentDueDate(renewal?.contract_end_date || site.camperSinceDate || `${year}-01-01`)
+  const anchor = signedComplete ? Number(recordMonth(signed[0].due_date)) % spacing
+    : matchingPhase.size === 1 ? [...matchingPhase][0] : Number(recordMonth(fallback)) % spacing
+  const start = site.camperSinceDate ? normalizeLotRentDueDate(site.camperSinceDate) : ''
+  const installments = breakdown.payments.map((payment, index) => ({
+    dueDate: `${year}-${String(anchor + index * spacing + 1).padStart(2, '0')}-01`, amount: payment.amount,
+  })).filter((payment) => (!start || payment.dueDate >= start) && (end === null || payment.dueDate <= end))
+  const review = assumedRate ? 'Annual rate missing. Budget uses $1,500.'
+    : assumedTiming ? 'Budget uses the lease or move-in anniversary because the installment months need confirmation.'
+    : !rate ? 'Budget annualizes recurring billed installments.' : null
+  return { installments, assumedTiming, review }
+}
 
 type RentEstimate = { dueDate: string; amount: number; source: 'saved rate' | 'previously billed rate' }
 
@@ -274,6 +328,8 @@ export function buildIncomeProjection(options: ProjectionOptions) {
     variance: 0,
     postedLotRent: 0,
     estimatedLotRent: 0,
+    continuingLotRent: 0,
+    assumedTimingLotRent: 0,
     postedAssociation: 0,
     postedOpenBalance: 0,
   }))
@@ -428,19 +484,23 @@ export function buildIncomeProjection(options: ProjectionOptions) {
   let contractDateMatches = 0
   const rentSchedulesToReview: string[] = []
   const rentForecastDetails: { lotNumber: string; installments: RentEstimate[]; review: string | null }[] = []
+  const continuingRentReview: { lotNumber: string; review: string }[] = []
   const usePostedRent = lotRentTiming === 'scheduled' || lotRentTiming === 'contract'
-  const usePostedAssociation = usePostedRent && postedAssociationInvoices > 0
+  const usePostedAssociation = (usePostedRent || lotRentTiming === 'continuing') && postedAssociationInvoices > 0
   if (usePostedRent) {
     for (const month of months) {
       month.lotRent = month.postedLotRent
       if (usePostedAssociation) month.association = month.postedAssociation
     }
   }
+  if (lotRentTiming === 'continuing' && usePostedAssociation) {
+    for (const month of months) month.association = month.postedAssociation
+  }
 
   const renewalByCamper = new Map<string, ProjectionRenewal>()
   const renewalByLot = new Map<string, ProjectionRenewal>()
   for (const renewal of renewals) {
-    if (!renewal.contract_end_date && !renewal.signed_document?.signed_at) continue
+    if (!renewal.contract_end_date && !renewal.signed_document?.signed_at && continuesUntil(renewal) === null) continue
     if (renewal.camper_id) renewalByCamper.set(String(renewal.camper_id), renewal)
     const renewalLot = normalizeLot(renewal.lot_number)
     if (renewalLot) renewalByLot.set(renewalLot, renewal)
@@ -451,10 +511,20 @@ export function buildIncomeProjection(options: ProjectionOptions) {
     const contractRenewal = site.camperIds
       .map((camperId) => renewalByCamper.get(String(camperId)))
       .find(Boolean) || renewalByLot.get(normalizeLot(site.lotNumber))
+    const ownRenewal = contractRenewal && normalizeLot(contractRenewal.lot_number) === normalizeLot(site.lotNumber) &&
+      camperIds.has(String(contractRenewal.camper_id || '')) ? contractRenewal : undefined
+    if (lotRentTiming === 'continuing' && !site.lotRentExempt) {
+      const detail = continuingRentPlan(site, rentInvoicesBySite.get(site.lotNumber) || [], ownRenewal, projectionYear)
+      if (detail.review) continuingRentReview.push({ lotNumber: site.lotNumber, review: detail.review })
+      for (const { dueDate, amount } of detail.installments) {
+        const month = months[Number(dueDate.slice(5, 7)) - 1]
+        month.continuingLotRent += amount
+        month.lotRent += amount
+        if (detail.assumedTiming) month.assumedTimingLotRent += amount
+      }
+    }
     if (lotRentTiming === 'contract' && !site.lotRentExempt) {
-      const matchingRenewal = contractRenewal && normalizeLot(contractRenewal.lot_number) === normalizeLot(site.lotNumber) &&
-        camperIds.has(String(contractRenewal.camper_id || '')) ? contractRenewal : undefined
-      const detail = estimateUnpostedRent(site, rentInvoicesBySite.get(site.lotNumber) || [], matchingRenewal, projectionYear)
+      const detail = estimateUnpostedRent(site, rentInvoicesBySite.get(site.lotNumber) || [], ownRenewal, projectionYear)
       if (detail.review) rentSchedulesToReview.push(site.lotNumber)
       rentForecastDetails.push({ lotNumber: site.lotNumber, ...detail })
       for (const { dueDate, amount } of detail.installments) {
@@ -484,7 +554,7 @@ export function buildIncomeProjection(options: ProjectionOptions) {
       if (historicRentMonth !== null) rentHistoryMatches += 1
       if (lotRentTiming === 'history' && historicRentMonth !== null) {
         months[historicRentMonth].lotRent += projectedAnnualRent
-      } else if (!usePostedRent) {
+      } else if (!usePostedRent && lotRentTiming !== 'continuing') {
         const monthlyRent = projectedAnnualRent / 12
         for (const month of months) month.lotRent += monthlyRent
       }
@@ -517,6 +587,8 @@ export function buildIncomeProjection(options: ProjectionOptions) {
   for (const month of months) {
     month.postedLotRent = Number(month.postedLotRent.toFixed(2))
     month.estimatedLotRent = Number(month.estimatedLotRent.toFixed(2))
+    month.continuingLotRent = Number(month.continuingLotRent.toFixed(2))
+    month.assumedTimingLotRent = Number(month.assumedTimingLotRent.toFixed(2))
     month.postedAssociation = Number(month.postedAssociation.toFixed(2))
     month.postedOpenBalance = Number(month.postedOpenBalance.toFixed(2))
     month.grossLotRent = Number(month.lotRent.toFixed(2))
@@ -565,6 +637,9 @@ export function buildIncomeProjection(options: ProjectionOptions) {
     annualGrossPotential,
     annualPostedRent,
     annualEstimatedRent: months.reduce((sum, month) => sum + month.estimatedLotRent, 0),
+    annualContinuingRent: months.reduce((sum, month) => sum + month.continuingLotRent, 0),
+    annualAssumedTimingRent: months.reduce((sum, month) => sum + month.assumedTimingLotRent, 0),
+    continuingRentReview,
     rentSchedulesToReview: rentSchedulesToReview.sort((left, right) => left.localeCompare(right, undefined, { numeric: true })),
     rentForecastDetails,
     annualPostedAssociation,

@@ -195,6 +195,39 @@ test('carry-forward uses recurring billed amounts and limits new-camper estimate
   assert.deepEqual(result.rentSchedulesToReview, ['3', '4', '6'])
 })
 
+test('continuing forecast honors saved installments, recorded departures, and a replacement’s own start', () => {
+  const result = buildIncomeProjection({
+    sites: [
+      { lotNumber: '1', camperIds: ['stay'], annualLotRent: 1600, rentPaymentPlan: 'quarterly' },
+      { lotNumber: '2', camperIds: ['leaving'], annualLotRent: 1500, rentPaymentPlan: 'semiannual' },
+      { lotNumber: '3', camperIds: ['cancelled'], annualLotRent: 1500, rentPaymentPlan: 'quarterly' },
+      { lotNumber: '4', camperIds: ['replacement'], annualLotRent: 1750, rentPaymentPlan: 'semiannual', camperSinceDate: '2027-07-17' },
+      { lotNumber: '5', camperIds: ['exempt'], annualLotRent: 1500, lotRentExempt: true },
+    ],
+    renewals: [
+      { camper_id: 'leaving', lot_number: '2', contract_end_date: '2027-06-30', status: 'Camper Leaving' },
+      { camper_id: 'cancelled', lot_number: '3', status: 'Lease Cancelled' },
+      { camper_id: 'former', lot_number: '4', contract_end_date: '2027-06-30', status: 'Campground Not Renewing' },
+    ],
+    invoices: [
+      { camper_id: 'stay', invoice_type: 'Lot Rent', due_date: '2026-11-01', total_due: 400, status: 'paid' },
+      { camper_id: 'stay', invoice_type: 'Lot Rent', due_date: '2027-02-01', total_due: 400, status: 'sent' },
+      { camper_id: 'leaving', invoice_type: 'Lot Rent', due_date: '2026-12-01', total_due: 750, status: 'paid' },
+      { camper_id: 'former', invoice_type: 'Lot Rent', due_date: '2027-10-01', total_due: 400, status: 'sent' },
+      { camper_id: 'replacement', invoice_type: 'Lot Rent', due_date: '2027-08-01', total_due: 875, status: 'sent' },
+    ],
+    readings: [], associationFee: 0, fallbackAssociationMonth: 0, projectionYear: 2027, lotRentTiming: 'continuing',
+  })
+
+  assert.equal(result.annualContinuingRent, 3225)
+  assert.equal(result.annualPostedRent, 1275)
+  assert.equal(result.months[1].continuingLotRent, 400)
+  assert.equal(result.months[5].continuingLotRent, 750)
+  assert.equal(result.months[7].continuingLotRent, 1275)
+  assert.equal(result.months[10].continuingLotRent, 400)
+  assert.equal(result.months[11].continuingLotRent, 0)
+})
+
 test('default lot-rent projection uses real invoice due dates and ignores voided bills', () => {
   const result = buildIncomeProjection({
     sites: [

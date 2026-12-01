@@ -68,7 +68,7 @@ export default function AdminIncomeProjectionPage() {
   const [renewals, setRenewals] = useState<any[]>([])
   const [projectionYear, setProjectionYear] = useState(new Date().getFullYear())
   const [associationFee, setAssociationFee] = useState(250)
-  const [rentTimingOverride, setLotRentTiming] = useState<'scheduled' | 'contract' | 'spread' | 'history' | null>(null)
+  const [rentTimingOverride, setLotRentTiming] = useState<'scheduled' | 'continuing' | 'contract' | 'spread' | 'history' | null>(null)
   const [associationMonth, setAssociationMonth] = useState(1)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -174,7 +174,7 @@ export default function AdminIncomeProjectionPage() {
   }, [loadProjectionData])
 
   const currentYear = new Date().getFullYear()
-  const lotRentTiming = rentTimingOverride ?? (projectionYear > currentYear ? 'contract' : 'scheduled')
+  const lotRentTiming = rentTimingOverride ?? (projectionYear > currentYear ? 'continuing' : 'scheduled')
   const projection = useMemo(() => buildIncomeProjection({
     sites,
     readings,
@@ -213,9 +213,9 @@ export default function AdminIncomeProjectionPage() {
   function exportProjection() {
     const rows = [
       ['Bur Oaks projected income', projectionYear],
-      ['Month', 'Expected Lot Rent', 'Expected Association', 'Expected Electric', 'Expected Collected Total', 'Gross Income Potential', 'Cash Collected Rent', 'Cash Collected Association', 'Cash Collected Electric', 'Cash Collected Total', 'Variance', 'Posted Lot Rent by Due Date', 'Estimated Unposted Lot Rent', 'Posted Association by Due Date', 'Open Rent and Association Balance'],
-      ...projection.months.map((month) => [month.label, month.lotRent, month.association, month.electric, month.total, month.grossTotal, month.actualLotRent, month.actualAssociation, month.actualElectric, month.actualTotal, month.variance, month.postedLotRent, month.estimatedLotRent, month.postedAssociation, month.postedOpenBalance]),
-      ['YEAR TOTAL', projection.annualLotRent, projection.annualAssociation, projection.annualElectric, projection.annualTotal, projection.annualGrossPotential, projection.actualLotRent, projection.actualAssociation, projection.actualElectric, projection.actualTotal, projection.actualTotal - projection.annualTotal, projection.annualPostedRent, projection.annualEstimatedRent, projection.annualPostedAssociation, projection.annualPostedOpenBalance],
+      ['Month', 'Expected Lot Rent', 'Expected Association', 'Expected Electric', 'Expected Collected Total', 'Gross Income Potential', 'Cash Collected Rent', 'Cash Collected Association', 'Cash Collected Electric', 'Cash Collected Total', 'Variance', 'Posted Lot Rent by Due Date', 'Estimated Unposted Lot Rent', 'Posted Association by Due Date', 'Open Rent and Association Balance', 'Continuing Rent Budget', 'Rent with Assumed Timing'],
+      ...projection.months.map((month) => [month.label, month.lotRent, month.association, month.electric, month.total, month.grossTotal, month.actualLotRent, month.actualAssociation, month.actualElectric, month.actualTotal, month.variance, month.postedLotRent, month.estimatedLotRent, month.postedAssociation, month.postedOpenBalance, month.continuingLotRent, month.assumedTimingLotRent]),
+      ['YEAR TOTAL', projection.annualLotRent, projection.annualAssociation, projection.annualElectric, projection.annualTotal, projection.annualGrossPotential, projection.actualLotRent, projection.actualAssociation, projection.actualElectric, projection.actualTotal, projection.actualTotal - projection.annualTotal, projection.annualPostedRent, projection.annualEstimatedRent, projection.annualPostedAssociation, projection.annualPostedOpenBalance, projection.annualContinuingRent, projection.annualAssumedTimingRent],
       [],
       ['Current occupied sites', sites.length],
       ['Occupied sites with a saved annual rate', projection.sitesWithSavedRent],
@@ -297,11 +297,34 @@ export default function AdminIncomeProjectionPage() {
           {projection.usePostedAssociation
             ? <label><span>Posted association fees</span><input disabled value={formatMoney(projection.annualPostedAssociation)} /></label>
             : <label><span>Association fee per site</span><div><i>$</i><input type="number" min="0" step="1" value={associationFee} onChange={(event) => setAssociationFee(Number(event.target.value || 0))} /></div></label>}
-          <label><span>Lot-rent projection</span><select value={lotRentTiming} onChange={(event) => setLotRentTiming(event.target.value as typeof lotRentTiming)}><option value="scheduled">Actual invoice due dates</option><option value="contract">Saved payment schedules</option><option value="spread">Planning estimate · spread evenly</option><option value="history">Planning estimate · prior invoice month</option></select></label>
+          <label><span>Lot-rent projection</span><select value={lotRentTiming} onChange={(event) => setLotRentTiming(event.target.value as typeof lotRentTiming)}><option value="continuing">Continuing rent plan</option><option value="scheduled">Actual invoice due dates</option><option value="contract">History-supported installments</option><option value="spread">Planning estimate · spread evenly</option><option value="history">Planning estimate · prior invoice month</option></select></label>
           {projection.usePostedAssociation
             ? <label><span>Association timing</span><input disabled value="Invoice due dates" /></label>
             : <label><span>Planning association fee month</span><select value={associationMonth} onChange={(event) => setAssociationMonth(Number(event.target.value))}>{projectionMonths.map((month, index) => <option value={index} key={month}>{month}</option>)}</select></label>}
         </section>
+
+        {lotRentTiming === 'continuing' && (
+          <section className="income-projection-panel income-projection-table-card" aria-labelledby="continuing-rent-plan">
+            <header><div><h2 id="continuing-rent-plan">{projectionYear} continuing rent plan</h2></div></header>
+            <div className="income-projection-table-wrap income-projection-due-table">
+              <table>
+                <thead><tr><th scope="col">Month</th><th scope="col">Budgeted rent</th><th scope="col">Of that, timing assumed</th><th scope="col">Posted rent</th></tr></thead>
+                <tbody>{projection.months.map((month) => (
+                  <tr key={month.label}><td><strong>{month.label}</strong></td><td><strong>{formatMoney(month.continuingLotRent)}</strong></td><td>{formatMoney(month.assumedTimingLotRent)}</td><td>{formatMoney(month.postedLotRent)}</td></tr>
+                ))}</tbody>
+                <tfoot><tr><td>YEAR TOTAL</td><td>{formatMoney(projection.annualContinuingRent)}</td><td>{formatMoney(projection.annualAssumedTimingRent)}</td><td>{formatMoney(projection.annualPostedRent)}</td></tr></tfoot>
+              </table>
+            </div>
+            <p className="income-projection-note">The budget carries saved payment plans through routine renewals. A recorded departure or lease cancellation ends the forecast for that camper. Posted rent tracks actual invoices.</p>
+            {projection.continuingRentReview.length > 0 && (
+              <details className="income-projection-rent-review">
+                <summary>{projection.continuingRentReview.length} sites with rate or timing assumptions</summary>
+                <ul>{[...projection.continuingRentReview].sort((a, b) => a.lotNumber.localeCompare(b.lotNumber, undefined, { numeric: true }))
+                  .map((site) => <li key={site.lotNumber}><strong>Lot {site.lotNumber}</strong> · {site.review}</li>)}</ul>
+              </details>
+            )}
+          </section>
+        )}
 
         {lotRentTiming === 'contract' && (
           <section className="income-projection-panel income-projection-table-card" aria-labelledby="rent-schedule-forecast">
@@ -433,7 +456,7 @@ export default function AdminIncomeProjectionPage() {
           <header><div><small>FORECAST CONFIDENCE</small><h2>What the projection is based on</h2></div></header>
           <div>
             <article><Landmark size={20} /><span><strong>{projection.configuredRentSites} of {sites.length}</strong><small>{projection.savedRentSites} use saved annual rent; {projection.inferredRentSites} use the latest lot-rent invoice</small></span></article>
-            <article><CalendarRange size={20} /><span><strong>{lotRentTiming === 'scheduled' ? `${projection.scheduledRentInvoices} scheduled rent invoices` : lotRentTiming === 'contract' ? `${formatMoney(projection.annualEstimatedRent)} estimated unposted rent` : lotRentTiming === 'spread' ? 'Even monthly planning' : `${projection.rentHistoryMatches} prior invoice months modeled`}</strong><small>{lotRentTiming === 'scheduled' ? `${projection.scheduledRentSites} sites have rent invoices due in ${projectionYear}` : lotRentTiming === 'contract' ? 'The forecast uses posted invoices and estimates remaining installments from each site’s saved payment plan.' : lotRentTiming === 'spread' ? `${projection.configuredRentSites} saved annual rent amounts are divided across all 12 months` : 'Planning estimate based on the latest saved rent invoice month'}</small></span></article>
+            <article><CalendarRange size={20} /><span><strong>{lotRentTiming === 'scheduled' ? `${projection.scheduledRentInvoices} scheduled rent invoices` : lotRentTiming === 'contract' ? `${formatMoney(projection.annualEstimatedRent)} estimated unposted rent` : lotRentTiming === 'continuing' ? `${formatMoney(projection.annualContinuingRent)} budgeted lot rent` : lotRentTiming === 'spread' ? 'Even monthly planning' : `${projection.rentHistoryMatches} prior invoice months modeled`}</strong><small>{lotRentTiming === 'scheduled' ? `${projection.scheduledRentSites} sites have rent invoices due in ${projectionYear}` : lotRentTiming === 'contract' ? 'The forecast uses posted invoices and estimates remaining installments from each site’s saved payment plan.' : lotRentTiming === 'continuing' ? 'Saved quarterly and twice-yearly plans continue while the site remains occupied.' : lotRentTiming === 'spread' ? `${projection.configuredRentSites} saved annual rent amounts are divided across all 12 months` : 'Planning estimate based on the latest saved rent invoice month'}</small></span></article>
             <article><Gauge size={20} /><span><strong>{electricCoverage}% exact seasonal coverage</strong><small>{projection.readingYears} year{projection.readingYears === 1 ? '' : 's'} of electric usage found{projection.latestElectricYear ? `; ${projection.latestElectricYear} is weighted most heavily` : ''}; missing months use the campground seasonal average</small></span></article>
           </div>
           {projection.missingRentSites > 0 && <p><strong>{projection.missingRentSites} active campsite{projection.missingRentSites === 1 ? '' : 's'} need an annual lot-rent amount.</strong> Their rent is not guessed or included until it is entered in Camper Management or Lots.</p>}
