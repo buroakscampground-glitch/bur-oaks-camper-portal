@@ -843,7 +843,7 @@ export default function AdminRenewalsPage() {
       `}</style>
 
       <section className="renewal-hero">
-        <div><span className="renewal-eyebrow"><CalendarClock size={17} /> SEASON PLANNING</span><h1>Know which sites may open next.</h1><p>Contract dates repeat yearly. The renewal form goes into the camper portal four months before the lease expires, and the signed form or decision is due three months before expiration.</p></div>
+        <div><span className="renewal-eyebrow"><CalendarClock size={17} /> SEASON PLANNING</span><h1>Know which sites may open next.</h1><p>Contract dates repeat yearly. The renewal form goes into the camper portal four months before the lease expires, and the signed form or decision is due 90 days before expiration.</p></div>
         <div className="renewal-hero-actions"><a href="/admin/waitlist"><BookOpen size={16} /> Open waitlist <ArrowRight size={15} /></a><button type="button" className={Number(rentDuePreviewCount || 0) > 0 ? 'confirm' : ''} onClick={alignOpenRentDueDates} disabled={rentDuePolicyWorking}><ReceiptText size={16} /> {rentDuePolicyWorking ? 'Checking rent…' : Number(rentDuePreviewCount || 0) > 0 ? `Apply to ${rentDuePreviewCount} invoices` : 'Align rent due dates'}</button></div>
       </section>
 

@@ -1,5 +1,5 @@
 export const RENEWAL_SEND_MONTHS_BEFORE_EXPIRATION = 4
-export const RENEWAL_RESPONSE_MONTHS_BEFORE_EXPIRATION = 3
+export const RENEWAL_RESPONSE_DAYS_BEFORE_EXPIRATION = 90
 export const RENEWAL_OFFICE_REVIEW_DAYS_BEFORE_SEND = 14
 
 export function shiftCalendarDays(value: string, amount: number) {
@@ -24,7 +24,7 @@ export function renewalSendDate(contractEndDate: string) {
 }
 
 export function renewalResponseDueDate(contractEndDate: string) {
-  return shiftCalendarMonths(contractEndDate, -RENEWAL_RESPONSE_MONTHS_BEFORE_EXPIRATION)
+  return shiftCalendarDays(contractEndDate, -RENEWAL_RESPONSE_DAYS_BEFORE_EXPIRATION)
 }
 
 export function renewalOfficeReviewDate(contractEndDate: string) {
