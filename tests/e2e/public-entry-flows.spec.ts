@@ -298,7 +298,12 @@ async function installSyntheticDeepLinkLogin(page: Page) {
     const pathname = new URL(route.request().url()).pathname
     const payloads: Record<string, object> = {
       '/api/login-destination': { role: 'camper', destination: '/portal' },
-      '/api/camper-invoices': { invoices: [], accountCredit: 0, accountCreditDetails: { lotRent: 0, general: 0 } },
+      '/api/camper-invoices': {
+        invoices: [],
+        rentSchedule: [{ dueDate: '2026-12-14', amount: 750, invoiceId: null, status: 'scheduled' }],
+        accountCredit: 0,
+        accountCreditDetails: { lotRent: 0, general: 0 },
+      },
       '/api/authorized-billing': { accounts: [] },
       '/api/autopay': { enabled: false },
     }
@@ -759,6 +764,10 @@ test('camper sign-in preserves an authorized billing deep link', async ({ page }
   await page.getByRole('button', { name: 'Sign in' }).click()
   await page.waitForURL((url) => url.pathname === '/invoices' && url.searchParams.get('view') === 'due-7')
   await expect(page.getByRole('heading', { name: 'Your account, all in one place.' })).toBeVisible()
+  const rent = page.getByRole('region', { name: 'Upcoming lot rent' })
+  await expect(rent.getByText('Due Dec 14, 2026')).toBeVisible()
+  await expect(rent.getByText('$750.00 · Scheduled')).toBeVisible()
+  await expect(rent.getByRole('link')).toHaveCount(0)
 })
 
 test('signed-out visitors are returned to login with their private destination preserved', async ({ page }, testInfo) => {

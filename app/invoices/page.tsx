@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowRight,
   AlertTriangle,
+  CalendarClock,
   CalendarDays,
   Check,
   CheckCircle2,
@@ -45,6 +46,7 @@ import { invoiceTimingBucket, isInvoiceClosed, isInvoiceDueNow, isInvoiceOutstan
 import { achExpectedLabel } from '../../lib/ach-expected-date'
 import { camperInvoiceStatus } from '../../lib/camper-invoice-status'
 import PaymentReviewDialog from '../components/payment-review-dialog'
+import type { LotRentScheduleEntry } from '../../lib/camper-lot-rent-schedule'
 
 type InvoiceFilter = InvoiceTimingBucket
 
@@ -123,6 +125,7 @@ function planLabel(preference?: AutoPayPreference | null) {
 export default function InvoicesPage() {
   const [camper, setCamper] = useState<any>(null)
   const [invoices, setInvoices] = useState<any[]>([])
+  const [rentSchedule, setRentSchedule] = useState<LotRentScheduleEntry[] | null>(null)
   const [selectedInvoices, setSelectedInvoices] = useState<string[]>([])
   const [filter, setFilter] = useState<InvoiceFilter>('due-now')
   const [loading, setLoading] = useState(true)
@@ -214,6 +217,7 @@ export default function InvoicesPage() {
       ])
 
       setInvoices(invoiceAccount.invoices || [])
+      setRentSchedule(invoiceAccount.rentSchedule ?? null)
       setFeeSettings(paymentFeeSettings)
       setCreditBalance(Number(invoiceAccount.accountCredit || 0))
       setCreditDetails({
@@ -251,6 +255,17 @@ export default function InvoicesPage() {
         .order('due_date', { ascending: false })
 
       if (data) setInvoices(data)
+
+      try {
+        const { data: session } = await supabase.auth.getSession()
+        if (!session.session?.access_token) return
+        const response = await fetch('/api/camper-invoices', {
+          headers: { Authorization: `Bearer ${session.session.access_token}` },
+        })
+        if (response.ok) setRentSchedule((await response.json()).rentSchedule ?? null)
+      } catch {
+        // Keep the last verified schedule while the invoice list refreshes.
+      }
     }
 
     const invoiceChannel = supabase
@@ -354,6 +369,7 @@ export default function InvoicesPage() {
       first_name: camper?.first_name,
       last_name: camper?.last_name,
       invoices,
+      rentSchedule,
       accountCredit: creditBalance,
       primary: true,
     },
@@ -371,6 +387,8 @@ export default function InvoicesPage() {
   const allUnusedCredit = billingSiteAccounts.reduce((sum, account) => sum + Number(account.accountCredit || 0), 0)
   const allPaidInvoiceCount = allBillingInvoices.filter(isInvoicePaid).length
   const billingLotLabel = billingSiteAccounts.map((account) => account.lot_number).filter(Boolean).join(' & ')
+  const rentScheduleGroups = billingSiteAccounts.filter((account) => Array.isArray(account.rentSchedule) && account.rentSchedule.length)
+  const rentScheduleUnavailable = billingSiteAccounts.some((account) => account.rentSchedule === null)
   const selectedTotal = payableInvoices
     .filter((invoice) => selectedInvoices.includes(invoice.id))
     .reduce((sum, invoice) => sum + Number(invoice.total_due || 0), 0)
@@ -548,7 +566,7 @@ export default function InvoicesPage() {
                     ? `${formatMoney(allUpcomingTotal)} in future invoices—not due yet`
                     : allOpenInvoices.length > 0
                       ? `${formatMoney(allOpenBalance)} scheduled on ${allOpenInvoices.length} future invoice${allOpenInvoices.length === 1 ? '' : 's'}`
-                      : 'You are all caught up'}
+                      : 'No posted invoices due now'}
               </small>
             </div>
           </div>
@@ -573,6 +591,42 @@ export default function InvoicesPage() {
           <div><span className="account-summary-icon blue"><FileText size={21} /></span><span><small>All sites history</small><strong>{allBillingInvoices.length}</strong></span></div>
           <div><span className="account-summary-icon plum"><CreditCard size={21} /></span><span><small>Lot {camper?.lot_number || '—'} AutoPay</small><strong>{autoPayStatus.enabled ? 'Active' : 'Not enrolled'}</strong></span></div>
         </section>
+
+        {(rentScheduleGroups.length > 0 || rentScheduleUnavailable) && (
+          <section className="billing-sites-overview" aria-labelledby="lot-rent-schedule">
+            <div className="family-billing-heading">
+              <span><CalendarClock size={22} /></span>
+              <div>
+                <h2 id="lot-rent-schedule">Upcoming lot rent</h2>
+                <p>Scheduled installments appear here before the office posts the invoice. Once posted, the invoice shows the exact balance and payment options.</p>
+              </div>
+            </div>
+            {rentScheduleGroups.length > 0 && (
+              <div className="billing-site-summary-grid">
+                {rentScheduleGroups.map((account) => (
+                  <article className="billing-site-summary" key={account.id}>
+                    <header><span>LOT {account.lot_number}</span><strong>Rent installments</strong></header>
+                    <dl>
+                      {(account.rentSchedule as LotRentScheduleEntry[]).map((entry) => (
+                        <div key={entry.invoiceId || entry.dueDate}>
+                          <dt>Due {formatDate(entry.dueDate)}</dt>
+                          <dd>
+                            {formatMoney(entry.amount)} · {entry.status === 'scheduled'
+                              ? 'Scheduled'
+                              : entry.invoiceId
+                                ? <a href={`/invoices/${encodeURIComponent(entry.invoiceId)}`}>{entry.status === 'paid' ? 'Paid' : entry.status === 'processing' ? 'Processing' : 'View invoice'}</a>
+                                : 'Invoice posted'}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </article>
+                ))}
+              </div>
+            )}
+            {rentScheduleUnavailable && <p role="status">A rent schedule is temporarily unavailable. Refresh to try again.</p>}
+          </section>
+        )}
 
         {billingSiteAccounts.length > 1 && (
           <section className="billing-sites-overview" aria-labelledby="billing-sites-title">

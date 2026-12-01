@@ -250,6 +250,28 @@ async function sendInvoiceEmailPayload(payload: EmailPayload) {
   return { ...result, provider: 'resend' as EmailProvider }
 }
 
+export async function sendScheduledLotRentEmail({
+  to, lot, amount, dueDate, url,
+}: {
+  to: string
+  lot: string
+  amount: number
+  dueDate: string
+  url: string
+}) {
+  const dateLabel = prettyDate(dueDate)
+  const message = `Your ${money(amount)} lot rent installment for Lot ${lot} is scheduled for ${dateLabel}.`
+  const detail = 'Once the invoice is posted, your portal will show the balance, any applied credits, and payment options.'
+  return sendInvoiceEmailPayload({
+    to: [to],
+    from: invoiceEmailFrom(),
+    replyTo: invoiceEmailReplyTo(),
+    subject: `Bur Oaks lot rent reminder for Lot ${lot}`,
+    html: `<p>${escapeHtml(message)}</p><p>${detail}</p><p><a href="${escapeHtml(url)}">See upcoming lot rent</a></p>`,
+    text: `${message}\n\n${detail}\n\nSee upcoming lot rent: ${url}`,
+  })
+}
+
 function emailCopy(invoice: InvoiceEmailRow, kind: InvoiceEmailKind) {
   const invoiceNumber = invoice.invoice_number || 'new invoice'
   const total = money(invoice.total_due)

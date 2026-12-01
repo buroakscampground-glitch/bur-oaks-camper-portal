@@ -33,6 +33,10 @@
       "schedule": "0 14 * * *"
     },
     {
+      "path": "/api/cron/lot-rent-reminders",
+      "schedule": "25 14 * * *"
+    },
+    {
       "path": "/api/cron/site-care-enforcement",
       "schedule": "1 6 * * *"
     },

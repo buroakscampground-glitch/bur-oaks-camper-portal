@@ -4,6 +4,7 @@ import { getAuthenticatedContext } from '../../../lib/server-auth'
 import { isInvoiceClosed } from '../../../lib/invoice-balance'
 import { loadCamperPaymentReceipt } from '../../../lib/camper-payment-receipt'
 import { reportOperationalFailure, supportReferenceMessage } from '../../../lib/operational-errors'
+import { loadCamperLotRentSchedules } from '../../../lib/camper-lot-rent-schedule'
 
 export const runtime = 'nodejs'
 
@@ -67,6 +68,10 @@ export async function GET(request: Request) {
       return NextResponse.json({ account, invoice, receipt }, { headers: { 'Cache-Control': 'no-store' } })
     }
 
+    const rentSchedules = await loadCamperLotRentSchedules(context.admin, accounts, invoices || []).catch((error) => {
+      reportOperationalFailure(request, { operation: 'authorized-rent-schedules-load', actorRole: 'camper' }, error)
+      return null
+    })
     return NextResponse.json({
       accounts: accounts.map((account) => {
         const accountCredits = (credits || []).filter((credit) => String(credit.camper_id) === String(account.id))
@@ -75,6 +80,7 @@ export async function GET(request: Request) {
           invoices: invoiceRows.filter((invoice) =>
             String(invoice.camper_id) === String(account.id) && !isInvoiceClosed(invoice)
           ),
+          rentSchedule: rentSchedules?.get(account.id) ?? null,
           accountCredit: accountCredits.reduce((sum, credit) => sum + Number(credit.remaining_amount || 0), 0),
           accountCreditDetails: {
             lotRent: accountCredits

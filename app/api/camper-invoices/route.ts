@@ -3,6 +3,7 @@ import { getAuthenticatedContext } from '../../../lib/server-auth'
 import { isInvoiceClosed } from '../../../lib/invoice-balance'
 import { loadCamperPaymentReceipt } from '../../../lib/camper-payment-receipt'
 import { reportOperationalFailure, supportReferenceMessage } from '../../../lib/operational-errors'
+import { loadCamperLotRentSchedules } from '../../../lib/camper-lot-rent-schedule'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -56,9 +57,14 @@ export async function GET(request: Request) {
       return NextResponse.json({ camper: context.camper, invoice, receipt, accountCredit, accountCreditDetails }, { headers: { 'Cache-Control': 'no-store' } })
     }
 
+    const rentSchedules = await loadCamperLotRentSchedules(context.admin, [context.camper], invoices || []).catch((error) => {
+      reportOperationalFailure(request, { operation: 'camper-rent-schedule-load', actorRole: 'camper' }, error)
+      return null
+    })
     return NextResponse.json({
       camper: context.camper,
       invoices: (invoices || []).filter((invoice) => !isInvoiceClosed(invoice)),
+      rentSchedule: rentSchedules?.get(context.camper.id) ?? null,
       accountCredit,
       accountCreditDetails,
     }, { headers: { 'Cache-Control': 'no-store' } })
