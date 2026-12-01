@@ -1,3 +1,6 @@
+import { rentPaymentBreakdown } from './rent-payment-summary.ts'
+import { isLotRentInvoice, normalizeLotRentDueDate, type RentPaymentPlan } from './renewal-rent-schedule.ts'
+
 export const projectionMonths = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
@@ -8,6 +11,7 @@ export type ProjectionSite = {
   camperIds: string[]
   annualLotRent: number
   lotRentExempt?: boolean
+  rentPaymentPlan?: RentPaymentPlan | null
 }
 
 export type ProjectionReading = {
@@ -23,6 +27,8 @@ export type ProjectionInvoice = {
   due_date?: string | null
   created_at?: string | null
   total_due?: number | string | null
+  subtotal?: number | string | null
+  late_fee?: number | string | null
   status?: string | null
   paid_at?: string | null
 }
@@ -51,6 +57,7 @@ export type MonthlyIncomeProjection = {
   actualTotal: number
   variance: number
   postedLotRent: number
+  estimatedLotRent: number
   postedAssociation: number
   postedOpenBalance: number
 }
@@ -118,6 +125,67 @@ function normalizeLot(value: unknown) {
   return String(value || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
 }
 
+const closedInvoiceStatuses = new Set(['cancelled', 'canceled', 'void', 'refunded'])
+
+function estimateUnpostedRent(
+  site: ProjectionSite,
+  invoices: ProjectionInvoice[],
+  renewal: ProjectionRenewal | undefined,
+  year: number,
+) {
+  const contractEnd = renewal?.contract_end_date || ''
+  const ending = ['camper leaving', 'campground not renewing'].includes(String(renewal?.status || '').trim().toLowerCase())
+  const endYear = Number(contractEnd.slice(0, 4))
+  if (ending && endYear < year) return []
+
+  const breakdown = rentPaymentBreakdown(site.annualLotRent, site.rentPaymentPlan)
+  if (site.rentPaymentPlan === null || !breakdown) return null
+
+  const spacing = 12 / breakdown.count
+  const expectedAmounts = new Set(breakdown.payments.map((payment) => Math.round(payment.amount * 100)))
+  const byDueYear = (dueYear: number) => invoices.filter((invoice) =>
+    /^\d{4}-\d{2}-\d{2}$/.test(invoice.due_date || '') && Number(invoice.due_date?.slice(0, 4)) === dueYear)
+  const isClosed = (invoice: ProjectionInvoice) => closedInvoiceStatuses.has(String(invoice.status || '').trim().toLowerCase())
+  const principal = (invoice: ProjectionInvoice) => Math.round(100 *
+    (Number(invoice.subtotal) || (Number(invoice.total_due) - Number(invoice.late_fee || 0))))
+  const invoiceAmountMatches = (invoice: ProjectionInvoice) => expectedAmounts.has(principal(invoice))
+  const phaseOf = (invoice: ProjectionInvoice) => (recordMonth(invoice.due_date) ?? -1) % spacing
+  const current = byDueYear(year)
+  const posted = current.filter((invoice) => !isClosed(invoice))
+  const postedMonths = new Set(posted.map((invoice) => recordMonth(invoice.due_date)))
+  const postedPhases = new Set(posted.map(phaseOf))
+  if (postedPhases.size > 1 || postedPhases.has(-1) || postedMonths.size !== posted.length ||
+      posted.some((invoice) => !invoiceAmountMatches(invoice))) return null
+  if (postedMonths.size === breakdown.count) return []
+
+  const prior = byDueYear(year - 1).filter((invoice) => !isClosed(invoice))
+  const priorPhases = new Set(prior.map(phaseOf))
+  const priorMatches = priorPhases.size === 1 && !priorPhases.has(-1) && prior.every(invoiceAmountMatches)
+  const postedPhase = [...postedPhases][0]
+  const priorPhase = priorMatches ? [...priorPhases][0] : undefined
+  if (postedPhase !== undefined && priorPhase !== undefined && postedPhase !== priorPhase) return null
+  if (postedPhase === undefined && prior.length && !priorMatches) return null
+
+  const contractMonth = recordMonth(normalizeLotRentDueDate(contractEnd))
+  const phase = postedPhase ?? priorPhase ?? (contractMonth === null ? null : contractMonth % spacing)
+  if (phase === null) return null
+
+  const closedMonths = new Set(current.filter(isClosed).map((invoice) => recordMonth(invoice.due_date)))
+  const unpostedMonths = breakdown.payments.map((_, index) => phase + index * spacing)
+    .filter((month) => !postedMonths.has(month) && (!ending || year < endYear || month < Number(contractEnd.slice(5, 7)) - 1))
+  if (unpostedMonths.some((month) => closedMonths.has(month))) return null
+
+  // Subtract the matching posted amounts first to preserve cent rounding on uneven rates.
+  const remainingAmounts = breakdown.payments.map((payment) => payment.amount)
+  for (const invoice of posted) {
+    const cents = principal(invoice)
+    const amountIndex = remainingAmounts.findIndex((value) => Math.round(value * 100) === cents)
+    if (amountIndex < 0) return null
+    remainingAmounts.splice(amountIndex, 1)
+  }
+  return unpostedMonths.map((month, index) => ({ month, amount: remainingAmounts[index] }))
+}
+
 export function buildIncomeProjection(options: ProjectionOptions) {
   const {
     sites,
@@ -148,6 +216,7 @@ export function buildIncomeProjection(options: ProjectionOptions) {
     actualTotal: 0,
     variance: 0,
     postedLotRent: 0,
+    estimatedLotRent: 0,
     postedAssociation: 0,
     postedOpenBalance: 0,
   }))
@@ -212,14 +281,20 @@ export function buildIncomeProjection(options: ProjectionOptions) {
   let scheduledRentInvoices = 0
   const scheduledRentSiteIds = new Set<string>()
   const previousYearRent = { amount: 0, firstDue: '', lastDue: '' }
+  const rentInvoicesBySite = new Map<string, ProjectionInvoice[]>()
   let postedAssociationInvoices = 0
   for (const invoice of invoices) {
     const lot = siteByCamper.get(String(invoice.camper_id || ''))
     if (!lot) continue
+    if (isLotRentInvoice(invoice)) {
+      const rentInvoices = rentInvoicesBySite.get(lot) || []
+      rentInvoices.push(invoice)
+      rentInvoicesBySite.set(lot, rentInvoices)
+    }
     const amount = Number(invoice.total_due || 0)
     const status = String(invoice.status || '').toLowerCase()
     const category = invoiceCategory(invoice.invoice_type)
-    if (!category || !Number.isFinite(amount) || amount < 0 || ['cancelled', 'canceled', 'void', 'refunded'].includes(status)) continue
+    if (!category || !Number.isFinite(amount) || amount < 0 || closedInvoiceStatuses.has(status)) continue
     const dueMonth = recordMonth(invoice.due_date)
     const dueYear = Number(String(invoice.due_date || '').slice(0, 4))
     if (dueMonth !== null && dueYear === projectionYear) {
@@ -294,8 +369,10 @@ export function buildIncomeProjection(options: ProjectionOptions) {
   let savedRentSites = 0
   let inferredRentSites = 0
   let contractDateMatches = 0
-  const usePostedAssociation = lotRentTiming === 'scheduled' && postedAssociationInvoices > 0
-  if (lotRentTiming === 'scheduled') {
+  const rentSchedulesToReview: string[] = []
+  const usePostedRent = lotRentTiming === 'scheduled' || lotRentTiming === 'contract'
+  const usePostedAssociation = usePostedRent && postedAssociationInvoices > 0
+  if (usePostedRent) {
     for (const month of months) {
       month.lotRent = month.postedLotRent
       if (usePostedAssociation) month.association = month.postedAssociation
@@ -316,6 +393,16 @@ export function buildIncomeProjection(options: ProjectionOptions) {
     const contractRenewal = site.camperIds
       .map((camperId) => renewalByCamper.get(String(camperId)))
       .find(Boolean) || renewalByLot.get(normalizeLot(site.lotNumber))
+    if (lotRentTiming === 'contract' && !site.lotRentExempt) {
+      const matchingRenewal = contractRenewal && normalizeLot(contractRenewal.lot_number) === normalizeLot(site.lotNumber) &&
+        camperIds.has(String(contractRenewal.camper_id || '')) ? contractRenewal : undefined
+      const estimates = estimateUnpostedRent(site, rentInvoicesBySite.get(site.lotNumber) || [], matchingRenewal, projectionYear)
+      if (!estimates) rentSchedulesToReview.push(site.lotNumber)
+      for (const { month, amount } of estimates || []) {
+        months[month].lotRent += amount
+        months[month].estimatedLotRent += amount
+      }
+    }
     const contractMonth = contractRenewal
       ? recordMonth(contractRenewal.contract_end_date)
       : null
@@ -335,18 +422,9 @@ export function buildIncomeProjection(options: ProjectionOptions) {
         ? recordMonth(historicRentInvoice.due_date || historicRentInvoice.created_at)
         : null
       if (historicRentMonth !== null) rentHistoryMatches += 1
-      if (lotRentTiming === 'scheduled') {
-        // The ledger is authoritative: only real rent invoices due in the
-        // selected year belong in the month-by-month cash plan. Unsigned
-        // renewals remain unscheduled instead of being guessed.
-      } else if (lotRentTiming === 'contract' && contractMonth !== null) {
-        const quarterlyRent = projectedAnnualRent / 4
-        for (let quarter = 0; quarter < 4; quarter += 1) {
-          months[(contractMonth + quarter * 3) % 12].lotRent += quarterlyRent
-        }
-      } else if (lotRentTiming === 'history' && historicRentMonth !== null) {
+      if (lotRentTiming === 'history' && historicRentMonth !== null) {
         months[historicRentMonth].lotRent += projectedAnnualRent
-      } else {
+      } else if (!usePostedRent) {
         const monthlyRent = projectedAnnualRent / 12
         for (const month of months) month.lotRent += monthlyRent
       }
@@ -378,6 +456,7 @@ export function buildIncomeProjection(options: ProjectionOptions) {
 
   for (const month of months) {
     month.postedLotRent = Number(month.postedLotRent.toFixed(2))
+    month.estimatedLotRent = Number(month.estimatedLotRent.toFixed(2))
     month.postedAssociation = Number(month.postedAssociation.toFixed(2))
     month.postedOpenBalance = Number(month.postedOpenBalance.toFixed(2))
     month.grossLotRent = Number(month.lotRent.toFixed(2))
@@ -425,6 +504,8 @@ export function buildIncomeProjection(options: ProjectionOptions) {
     actualTotal: actualLotRent + actualAssociation + actualElectric,
     annualGrossPotential,
     annualPostedRent,
+    annualEstimatedRent: months.reduce((sum, month) => sum + month.estimatedLotRent, 0),
+    rentSchedulesToReview: rentSchedulesToReview.sort((left, right) => left.localeCompare(right, undefined, { numeric: true })),
     annualPostedAssociation,
     annualPostedOpenBalance,
     previousYearRent,

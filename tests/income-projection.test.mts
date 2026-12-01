@@ -107,7 +107,7 @@ test('spread planning mode spreads annual lot rent instead of creating an artifi
 
 test('actual contract anniversary starts four quarterly payments and never uses the earlier renewal notice month', () => {
   const result = buildIncomeProjection({
-    sites: [{ lotNumber: 'FF1', camperIds: ['camper-ff1'], annualLotRent: 1_500 }],
+    sites: [{ lotNumber: 'FF1', camperIds: ['camper-ff1'], annualLotRent: 1_500, rentPaymentPlan: 'quarterly' }],
     readings: [],
     invoices: [
       { camper_id: 'camper-ff1', invoice_type: 'Association Fee', due_date: '2027-02-01', total_due: 250 },
@@ -127,6 +127,35 @@ test('actual contract anniversary starts four quarterly payments and never uses 
   assert.equal(result.months[1].association, 250)
   assert.equal(result.months[4].association, 0)
   assert.equal(result.contractDateMatches, 1)
+})
+
+test('saved payment schedules forecast November and December, and honor posted rent only once', () => {
+  const result = buildIncomeProjection({
+    sites: [
+      { lotNumber: '4', camperIds: ['a'], annualLotRent: 1_500, rentPaymentPlan: 'semiannual' },
+      { lotNumber: '5', camperIds: ['b'], annualLotRent: 1_600, rentPaymentPlan: 'quarterly' },
+      { lotNumber: '6', camperIds: ['c'], annualLotRent: 1_500, rentPaymentPlan: 'semiannual' },
+    ],
+    readings: [],
+    invoices: [
+      { camper_id: 'a', invoice_type: 'Lot Rent', due_date: '2026-12-14', subtotal: 750, total_due: 750, status: 'paid' },
+      { camper_id: 'a', invoice_type: 'Lot Rent', due_date: '2027-06-14', subtotal: 750, total_due: 755, late_fee: 5, status: 'open' },
+      { camper_id: 'b', invoice_type: 'Quarterly Lot Rent', due_date: '2026-11-01', subtotal: 400, total_due: 400, status: 'paid' },
+      { camper_id: 'b', invoice_type: 'Quarterly Lot Rent', due_date: '2027-05-01', subtotal: 400, total_due: 400, status: 'open' },
+      { camper_id: 'c', invoice_type: 'Quarterly Lot Rent', due_date: '2027-02-01', subtotal: 375, total_due: 375, status: 'open' },
+    ],
+    renewals: [{ camper_id: 'a', lot_number: '4', contract_end_date: '2027-04-01' }],
+    associationFee: 0,
+    fallbackAssociationMonth: 1,
+    projectionYear: 2027,
+    lotRentTiming: 'contract',
+  })
+
+  assert.deepEqual(result.months.map((month) => month.estimatedLotRent), [0, 400, 0, 0, 0, 0, 0, 400, 0, 0, 400, 750])
+  assert.equal(result.annualEstimatedRent, 1_950)
+  assert.equal(result.annualPostedRent, 1_530)
+  assert.equal(result.months[5].grossLotRent, 755)
+  assert.deepEqual(result.rentSchedulesToReview, ['6'])
 })
 
 test('default lot-rent projection uses real invoice due dates and ignores voided bills', () => {

@@ -1156,6 +1156,7 @@ test('office money and operations screens fail closed on a synthetic outage', as
 
 test('income projection opens directly to 2027 and includes the second page of posted invoices', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'phone-360', 'One phone width covers the 2027 billing schedule.')
+  await page.clock.setFixedTime(new Date('2026-12-01T18:00:00Z'))
   const synthetic = await installSyntheticAdminSession(page)
   synthetic.recoverReads()
   await page.route(/\/rest\/v1\/lots\?/, (route) => route.fulfill({
@@ -1168,10 +1169,11 @@ test('income projection opens directly to 2027 and includes the second page of p
     const url = new URL(route.request().url())
     const offset = Number(url.searchParams.get('offset') || 0)
     const rows = url.pathname.endsWith('/campers')
-      ? [{ id: 'projection-camper', role: 'camper', active: true, lot_number: 'TEST' }]
+      ? [{ id: 'projection-camper', role: 'camper', active: true, lot_number: 'TEST', rent_payment_plan: 'semiannual' }]
       : offset === 0
-        ? Array.from({ length: 500 }, () => ({ camper_id: 'projection-camper', invoice_type: 'Lot Rent', due_date: '2026-12-15', total_due: 20, status: 'sent' }))
+        ? Array.from({ length: 500 }, () => ({ camper_id: 'archived-camper', invoice_type: 'Lot Rent', due_date: '2026-12-15', total_due: 20, status: 'sent' }))
         : [
+            { camper_id: 'projection-camper', invoice_type: 'Lot Rent', due_date: '2026-07-15', total_due: 750, status: 'paid' },
             { camper_id: 'projection-camper', invoice_type: 'Lot Rent', due_date: '2027-01-15', total_due: 750, status: 'sent' },
             { camper_id: 'projection-camper', invoice_type: 'Association Fee', due_date: '2027-02-01', total_due: 250, status: 'sent' },
             { camper_id: 'projection-camper', invoice_type: 'Electric', due_date: '2027-02-01', total_due: 90, status: 'sent' },
@@ -1190,6 +1192,9 @@ test('income projection opens directly to 2027 and includes the second page of p
   await expect(dueDates.getByRole('row', { name: /February/ })).toContainText('$250.00')
   await expect(dueDates.getByRole('row', { name: /YEAR TOTAL/ })).toContainText('$1,000.00')
   await expect(dueDates.getByText('$90.00')).toHaveCount(0)
+  const paymentSchedule = page.getByRole('region', { name: '2027 lot rent by payment schedule' })
+  await expect(paymentSchedule.getByRole('row', { name: /January/ }).getByRole('cell')).toHaveText(['January', '$750.00', '$0.00', '$750.00'])
+  await expect(paymentSchedule.getByRole('row', { name: /July/ }).getByRole('cell')).toHaveText(['July', '$0.00', '$750.00', '$750.00'])
   expect(invoiceOffsets).toContain(500)
   await expectNoHorizontalOverflow(page)
 })
