@@ -171,6 +171,34 @@ test('newest electric season receives more weight as current readings are entere
   assert.equal(result.months[6].electric, 100)
 })
 
+test('posted income follows exact 2027 due months regardless of forecast assumptions', () => {
+  const result = buildIncomeProjection({
+    sites: [{ lotNumber: '12', camperIds: ['camper-12'], annualLotRent: 1500 }],
+    readings: [{ camper_id: 'camper-12', reading_date: '2026-08-20', amount_due: 85 }],
+    invoices: [
+      { camper_id: 'camper-12', invoice_type: 'Lot Rent', due_date: '2027-01-01', paid_at: '2026-12-12', total_due: 750, status: 'paid' },
+      { camper_id: 'camper-12', invoice_type: 'Association Fee', due_date: '2027-02-01', total_due: 250, status: 'open' },
+      { camper_id: 'camper-12', invoice_type: 'Lot Rent', due_date: '2027-03-01', total_due: 750, status: 'cancelled' },
+      { camper_id: 'camper-12', invoice_type: 'Electric', due_date: '2027-02-01', total_due: 85, status: 'sent' },
+      { camper_id: 'camper-12', invoice_type: 'Lot Rent', due_date: '2026-12-31', total_due: 750, status: 'sent' },
+    ],
+    associationFee: 100,
+    fallbackAssociationMonth: 3,
+    projectionYear: 2027,
+    lotRentTiming: 'spread',
+  })
+
+  assert.equal(result.months[0].postedLotRent, 750)
+  assert.equal(result.months[1].postedAssociation, 250)
+  assert.equal(result.months[2].postedLotRent, 0)
+  assert.equal(result.months[3].postedAssociation, 0)
+  assert.equal(result.annualPostedRent, 750)
+  assert.equal(result.annualPostedAssociation, 250)
+  assert.equal(result.months[0].postedOpenBalance, 0)
+  assert.equal(result.annualPostedOpenBalance, 250)
+  assert.equal(result.actualTotal, 0)
+})
+
 test('mature payment outcomes gently teach the expected collection forecast', () => {
   const invoices = [
     ...Array.from({ length: 5 }, (_, index) => ({

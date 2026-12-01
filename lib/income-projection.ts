@@ -50,6 +50,9 @@ export type MonthlyIncomeProjection = {
   actualElectric: number
   actualTotal: number
   variance: number
+  postedLotRent: number
+  postedAssociation: number
+  postedOpenBalance: number
 }
 
 type ProjectionOptions = {
@@ -144,6 +147,9 @@ export function buildIncomeProjection(options: ProjectionOptions) {
     actualElectric: 0,
     actualTotal: 0,
     variance: 0,
+    postedLotRent: 0,
+    postedAssociation: 0,
+    postedOpenBalance: 0,
   }))
 
   const siteByCamper = new Map<string, string>()
@@ -203,12 +209,26 @@ export function buildIncomeProjection(options: ProjectionOptions) {
   const matureBefore = new Date(asOf.getTime() - 45 * 24 * 60 * 60 * 1000)
   let processingIncome = 0
   let paymentsLearned = 0
+  let scheduledRentInvoices = 0
+  const scheduledRentSiteIds = new Set<string>()
   for (const invoice of invoices) {
-    if (!siteByCamper.has(String(invoice.camper_id || ''))) continue
+    const lot = siteByCamper.get(String(invoice.camper_id || ''))
+    if (!lot) continue
     const amount = Number(invoice.total_due || 0)
     const status = String(invoice.status || '').toLowerCase()
     const category = invoiceCategory(invoice.invoice_type)
     if (!category || !Number.isFinite(amount) || amount < 0 || ['cancelled', 'canceled', 'void', 'refunded'].includes(status)) continue
+    const dueMonth = recordMonth(invoice.due_date)
+    if (dueMonth !== null && Number(String(invoice.due_date || '').slice(0, 4)) === projectionYear) {
+      if (category === 'lotRent') {
+        months[dueMonth].postedLotRent += amount
+        scheduledRentInvoices += 1
+        scheduledRentSiteIds.add(lot)
+      } else if (category === 'association') {
+        months[dueMonth].postedAssociation += amount
+      }
+      if (category !== 'electric' && status !== 'paid') months[dueMonth].postedOpenBalance += amount
+    }
 
     if (status === 'processing') processingIncome += amount
     if (status === 'paid') {
@@ -265,29 +285,9 @@ export function buildIncomeProjection(options: ProjectionOptions) {
   let savedRentSites = 0
   let inferredRentSites = 0
   let contractDateMatches = 0
-  let scheduledRentInvoices = 0
-  const scheduledRentSiteIds = new Set<string>()
-
   if (lotRentTiming === 'scheduled') {
-    for (const invoice of invoices) {
-      const camperId = String(invoice.camper_id || '')
-      const month = recordMonth(invoice.due_date)
-      const year = Number(String(invoice.due_date || '').slice(0, 4))
-      const amount = Number(invoice.total_due || 0)
-      const status = String(invoice.status || '').toLowerCase()
-      if (
-        !siteByCamper.has(camperId)
-        || invoiceCategory(invoice.invoice_type) !== 'lotRent'
-        || year !== projectionYear
-        || month === null
-        || !Number.isFinite(amount)
-        || amount < 0
-        || ['cancelled', 'canceled', 'void', 'refunded'].includes(status)
-      ) continue
-
-      months[month].lotRent += amount
-      scheduledRentInvoices += 1
-      scheduledRentSiteIds.add(siteByCamper.get(camperId) || camperId)
+    for (const month of months) {
+      month.lotRent = month.postedLotRent
     }
   }
 
@@ -366,6 +366,9 @@ export function buildIncomeProjection(options: ProjectionOptions) {
   }
 
   for (const month of months) {
+    month.postedLotRent = Number(month.postedLotRent.toFixed(2))
+    month.postedAssociation = Number(month.postedAssociation.toFixed(2))
+    month.postedOpenBalance = Number(month.postedOpenBalance.toFixed(2))
     month.grossLotRent = Number(month.lotRent.toFixed(2))
     month.grossAssociation = Number(month.association.toFixed(2))
     month.grossElectric = Number(month.electric.toFixed(2))
@@ -388,6 +391,9 @@ export function buildIncomeProjection(options: ProjectionOptions) {
   const actualAssociation = months.reduce((sum, month) => sum + month.actualAssociation, 0)
   const actualElectric = months.reduce((sum, month) => sum + month.actualElectric, 0)
   const annualGrossPotential = months.reduce((sum, month) => sum + month.grossTotal, 0)
+  const annualPostedRent = months.reduce((sum, month) => sum + month.postedLotRent, 0)
+  const annualPostedAssociation = months.reduce((sum, month) => sum + month.postedAssociation, 0)
+  const annualPostedOpenBalance = months.reduce((sum, month) => sum + month.postedOpenBalance, 0)
 
   return {
     months,
@@ -400,6 +406,9 @@ export function buildIncomeProjection(options: ProjectionOptions) {
     actualElectric,
     actualTotal: actualLotRent + actualAssociation + actualElectric,
     annualGrossPotential,
+    annualPostedRent,
+    annualPostedAssociation,
+    annualPostedOpenBalance,
     collectionRates,
     paymentsLearned,
     paymentObservations: Object.values(learningByCategory).reduce((sum, item) => sum + item.paidCount + item.matureUnpaidCount, 0),

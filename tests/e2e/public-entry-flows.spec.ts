@@ -1154,6 +1154,37 @@ test('office money and operations screens fail closed on a synthetic outage', as
   await expect(page.getByRole('heading', { name: 'Open balances are temporarily unavailable' })).toHaveCount(0)
 })
 
+test('income projection opens directly to 2027 and includes the second page of posted invoices', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'phone-360', 'One phone width covers the 2027 billing schedule.')
+  const synthetic = await installSyntheticAdminSession(page)
+  synthetic.recoverReads()
+  const invoiceOffsets: number[] = []
+  await page.route(/\/rest\/v1\/(campers|invoices)\?/, async (route) => {
+    const url = new URL(route.request().url())
+    const offset = Number(url.searchParams.get('offset') || 0)
+    const rows = url.pathname.endsWith('/campers')
+      ? [{ id: 'projection-camper', role: 'camper', active: true, lot_number: 'TEST' }]
+      : offset === 0
+        ? Array.from({ length: 500 }, () => ({ camper_id: 'projection-camper', invoice_type: 'Lot Rent', due_date: '2026-12-15', total_due: 20, status: 'sent' }))
+        : [
+            { camper_id: 'projection-camper', invoice_type: 'Lot Rent', due_date: '2027-01-15', total_due: 750, status: 'sent' },
+            { camper_id: 'projection-camper', invoice_type: 'Association Fee', due_date: '2027-02-01', total_due: 250, status: 'sent' },
+            { camper_id: 'projection-camper', invoice_type: 'Electric', due_date: '2027-02-01', total_due: 90, status: 'sent' },
+          ]
+    if (url.pathname.endsWith('/invoices')) invoiceOffsets.push(offset)
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) })
+  })
+  await page.goto('/admin/income-projection?year=2027')
+  await expect(page.getByRole('heading', { name: '2027 income projection', exact: true })).toBeVisible()
+  const dueDates = page.getByRole('region', { name: 'Rent and association by due date' })
+  await expect(dueDates.getByRole('row', { name: /January/ })).toContainText('$750.00')
+  await expect(dueDates.getByRole('row', { name: /February/ })).toContainText('$250.00')
+  await expect(dueDates.getByRole('row', { name: /YEAR TOTAL/ })).toContainText('$1,000.00')
+  await expect(dueDates.getByText('$90.00')).toHaveCount(0)
+  expect(invoiceOffsets).toContain(500)
+  await expectNoHorizontalOverflow(page)
+})
+
 test('association fee register keeps owes, processing, and paid separate', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'phone-360', 'One required phone width proves the isolated association-fee register.')
   const synthetic = await installSyntheticAdminSession(page)

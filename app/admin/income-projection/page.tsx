@@ -44,6 +44,19 @@ function csvCell(value: unknown) {
   return `"${String(value ?? '').replaceAll('"', '""')}"`
 }
 
+async function readProjectionPages<T>(
+  readPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+) {
+  const rows: T[] = []
+  const pageSize = 500
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await readPage(offset, offset + pageSize - 1)
+    if (error) return { data: null, error }
+    rows.push(...(data || []))
+    if (!data || data.length < pageSize) return { data: rows, error: null }
+  }
+}
+
 export default function AdminIncomeProjectionPage() {
   const [sites, setSites] = useState<ProjectionSite[]>([])
   const [readings, setReadings] = useState<any[]>([])
@@ -67,8 +80,8 @@ export default function AdminIncomeProjectionPage() {
       const [camperResult, lotResult, readingResult, invoiceResult, renewalResult, policyResult] = await Promise.all([
         supabase.from('campers').select('id,lot_number,first_name,last_name,role,active').eq('active', true),
         supabase.from('lots').select('lot_number,lot_rent_amount'),
-        supabase.from('electric_readings').select('camper_id,reading_date,kwh_used,amount_due'),
-        supabase.from('invoices').select('camper_id,invoice_type,due_date,created_at,total_due,status,paid_at'),
+        readProjectionPages((from, to) => supabase.from('electric_readings').select('camper_id,reading_date,kwh_used,amount_due').order('id').range(from, to)),
+        readProjectionPages((from, to) => supabase.from('invoices').select('camper_id,invoice_type,due_date,created_at,total_due,status,paid_at').order('id').range(from, to)),
         supabase.from('season_renewals').select('camper_id,lot_number,contract_end_date,status'),
         supabase.from('camper_account_policies').select('*').eq('active', true),
       ])
@@ -115,6 +128,10 @@ export default function AdminIncomeProjectionPage() {
   }, [])
 
   useEffect(() => {
+    const requestedYear = Number(new URLSearchParams(window.location.search).get('year'))
+    if (Number.isInteger(requestedYear) && requestedYear >= 2026 && requestedYear <= 2100) {
+      setProjectionYear(requestedYear)
+    }
     loadProjectionData(true)
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') void loadProjectionData()
@@ -153,6 +170,7 @@ export default function AdminIncomeProjectionPage() {
     fallbackAssociationMonth: associationMonth,
     projectionYear,
   }), [associationFee, associationMonth, invoices, lotRentTiming, projectionYear, readings, renewals, sites])
+  const currentYear = new Date().getFullYear()
 
   const strongestMonth = projection.months.reduce((best, month) => month.total > best.total ? month : best, projection.months[0])
   const slimmestMonth = projection.months.reduce((best, month) => month.total < best.total ? month : best, projection.months[0])
@@ -184,9 +202,9 @@ export default function AdminIncomeProjectionPage() {
   function exportProjection() {
     const rows = [
       ['Bur Oaks projected income', projectionYear],
-      ['Month', 'Expected Lot Rent', 'Expected Association', 'Expected Electric', 'Expected Collected Total', 'Gross Income Potential', 'Cash Collected Rent', 'Cash Collected Association', 'Cash Collected Electric', 'Cash Collected Total', 'Variance'],
-      ...projection.months.map((month) => [month.label, month.lotRent, month.association, month.electric, month.total, month.grossTotal, month.actualLotRent, month.actualAssociation, month.actualElectric, month.actualTotal, month.variance]),
-      ['YEAR TOTAL', projection.annualLotRent, projection.annualAssociation, projection.annualElectric, projection.annualTotal, projection.annualGrossPotential, projection.actualLotRent, projection.actualAssociation, projection.actualElectric, projection.actualTotal, projection.actualTotal - projection.annualTotal],
+      ['Month', 'Expected Lot Rent', 'Expected Association', 'Expected Electric', 'Expected Collected Total', 'Gross Income Potential', 'Cash Collected Rent', 'Cash Collected Association', 'Cash Collected Electric', 'Cash Collected Total', 'Variance', 'Posted Lot Rent by Due Date', 'Posted Association by Due Date', 'Open Rent and Association Balance'],
+      ...projection.months.map((month) => [month.label, month.lotRent, month.association, month.electric, month.total, month.grossTotal, month.actualLotRent, month.actualAssociation, month.actualElectric, month.actualTotal, month.variance, month.postedLotRent, month.postedAssociation, month.postedOpenBalance]),
+      ['YEAR TOTAL', projection.annualLotRent, projection.annualAssociation, projection.annualElectric, projection.annualTotal, projection.annualGrossPotential, projection.actualLotRent, projection.actualAssociation, projection.actualElectric, projection.actualTotal, projection.actualTotal - projection.annualTotal, projection.annualPostedRent, projection.annualPostedAssociation, projection.annualPostedOpenBalance],
     ]
     const csv = rows.map((row) => row.map(csvCell).join(',')).join('\r\n')
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
@@ -213,8 +231,13 @@ export default function AdminIncomeProjectionPage() {
         <header className="income-projection-hero">
           <div>
             <span><CalendarRange size={16} /> INCOME PLANNING</span>
-            <h1>See the strong months—and the slim ones.</h1>
-            <p>An adaptive month-by-month income forecast that learns from successful payments, payment behavior, and changing electric usage.</p>
+            <h1>{projectionYear} income projection</h1>
+            <p>See posted due dates, expected income, and cash collected by month.</p>
+            <nav aria-label="Projection years" className="income-projection-year-links">
+              {[currentYear, currentYear + 1].map((year) => (
+                <a href={`/admin/income-projection?year=${year}`} aria-current={projectionYear === year ? 'page' : undefined} key={year}>{year}</a>
+              ))}
+            </nav>
           </div>
           <div className="income-projection-actions">
             <button type="button" onClick={() => window.print()}><Printer size={16} /> Print</button>
@@ -228,12 +251,39 @@ export default function AdminIncomeProjectionPage() {
           <div>
             <small>PLANNING ASSUMPTIONS</small>
             <h2>Adjust the forecast</h2>
-            <p>Live learning · updates when payments or meter readings change · 30-second safety refresh{lastUpdated ? ` · Updated ${lastUpdated.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}{refreshing ? ' · Refreshing…' : ''}</p>
+            <p>Updates when payments or meter readings change{lastUpdated ? ` · Updated ${lastUpdated.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}{refreshing ? ' · Refreshing…' : ''}</p>
           </div>
           <label><span>Projection year</span><input type="number" min="2026" max="2100" value={projectionYear} onChange={(event) => setProjectionYear(Number(event.target.value || new Date().getFullYear()))} /></label>
           <label><span>Association fee per site</span><div><i>$</i><input type="number" min="0" step="1" value={associationFee} onChange={(event) => setAssociationFee(Number(event.target.value || 0))} /></div></label>
           <label><span>Lot-rent projection</span><select value={lotRentTiming} onChange={(event) => setLotRentTiming(event.target.value as 'scheduled' | 'contract' | 'spread' | 'history')}><option value="scheduled">Actual invoice due dates</option><option value="contract">Planning estimate · contract quarter</option><option value="spread">Planning estimate · spread evenly</option><option value="history">Planning estimate · prior invoice month</option></select></label>
           <label><span>One-time annual association fee month</span><select value={associationMonth} onChange={(event) => setAssociationMonth(Number(event.target.value))}>{projectionMonths.map((month, index) => <option value={index} key={month}>{month}</option>)}</select></label>
+        </section>
+
+        <section className="income-projection-panel income-projection-table-card" aria-labelledby="posted-due-dates">
+          <header><div><h2 id="posted-due-dates">Rent and association by due date</h2></div><span>Posted invoices for {projectionYear}</span></header>
+          <div className="income-projection-table-wrap income-projection-due-table">
+            <table>
+              <thead><tr><th scope="col">Month</th><th scope="col">Lot rent</th><th scope="col">Association</th><th scope="col">Posted total</th><th scope="col">Open balance</th></tr></thead>
+              <tbody>
+                {projection.months.map((month) => (
+                  <tr key={month.label}>
+                    <td><strong>{month.label}</strong></td>
+                    <td>{formatMoney(month.postedLotRent)}</td>
+                    <td>{formatMoney(month.postedAssociation)}</td>
+                    <td><strong>{formatMoney(month.postedLotRent + month.postedAssociation)}</strong></td>
+                    <td>{formatMoney(month.postedOpenBalance)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot><tr>
+                <td>YEAR TOTAL</td><td>{formatMoney(projection.annualPostedRent)}</td>
+                <td>{formatMoney(projection.annualPostedAssociation)}</td>
+                <td>{formatMoney(projection.annualPostedRent + projection.annualPostedAssociation)}</td>
+                <td>{formatMoney(projection.annualPostedOpenBalance)}</td>
+              </tr></tfoot>
+            </table>
+          </div>
+          <p className="income-projection-note">Open balance includes unpaid and processing invoices. Rent appears here as invoices are posted. Electric estimates are in the forecast below.</p>
         </section>
 
         <section className="income-projection-kpis">
