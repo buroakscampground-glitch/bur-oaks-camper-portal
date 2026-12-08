@@ -13,6 +13,7 @@ import {
 import { isInvoiceOutstanding } from '../../../../lib/invoice-balance'
 import { isInvoiceReadyForAccountCredit } from '../../../../lib/due-account-credits'
 import { hasAccountPolicy, loadActiveAccountPolicies } from '../../../../lib/account-policies'
+import { chargeInvoiceAutoPay } from '../../../../lib/server-autopay'
 
 export const dynamic = 'force-dynamic'
 
@@ -105,8 +106,17 @@ async function runCron(request: Request) {
     partiallyPaid: 0,
     amountApplied: 0,
     failed: 0,
+    autopayFailed: 0,
     results: [] as Array<Record<string, unknown>>,
   }
+
+  const dueTodayIds = (invoices || []).filter(invoice => invoice.due_date === today).map(invoice => invoice.id)
+  const priorCredits = dueTodayIds.length
+    ? await admin.from('account_credit_applications').select('invoice_id')
+      .eq('applied_by', 'invoice-reminder-cron').in('invoice_id', dueTodayIds)
+    : { data: [], error: null }
+  if (priorCredits.error) return NextResponse.json({ error: 'Prior credit applications could not be checked.' }, { status: 500 })
+  const alreadyCredited = new Set((priorCredits.data || []).map(row => row.invoice_id))
 
   for (const invoice of invoices || []) {
     if (!isInvoiceReadyForAccountCredit(invoice, today)) continue
@@ -127,23 +137,40 @@ async function runCron(request: Request) {
     const appliedTotal = Number(creditResult?.appliedTotal || 0)
     const remainingDue = Number(creditResult?.remainingDue ?? invoice.total_due ?? 0)
     const paidInFull = creditResult?.paidInFull === true
-    if (appliedTotal <= 0) continue
+    if (appliedTotal <= 0 && !alreadyCredited.has(invoice.id)) continue
 
-    const camperId = String(invoice.camper_id || '')
-    availableCreditByCamper.set(
-      camperId,
-      Math.max(0, Number(((availableCreditByCamper.get(camperId) || 0) - appliedTotal).toFixed(2)))
-    )
-    creditSummary.applied += 1
-    creditSummary.amountApplied += appliedTotal
-    if (paidInFull) creditSummary.fullyPaid += 1
-    else creditSummary.partiallyPaid += 1
+    if (appliedTotal > 0) {
+      const camperId = String(invoice.camper_id || '')
+      availableCreditByCamper.set(
+        camperId,
+        Math.max(0, Number(((availableCreditByCamper.get(camperId) || 0) - appliedTotal).toFixed(2)))
+      )
+      creditSummary.applied += 1
+      creditSummary.amountApplied += appliedTotal
+      if (paidInFull) creditSummary.fullyPaid += 1
+      else creditSummary.partiallyPaid += 1
+      creditSummary.results.push({ invoiceId: invoice.id, appliedTotal, remainingDue, paidInFull })
+    }
     invoice.total_due = remainingDue
     invoice.status = paidInFull ? 'paid' : invoice.status
-    creditSummary.results.push({ invoiceId: invoice.id, appliedTotal, remainingDue, paidInFull })
+
+    if (paidInFull || remainingDue <= 0 || invoice.due_date !== today) continue
+    try {
+      const autoPay = await chargeInvoiceAutoPay(admin, invoice.id, { date: today, remainingDue })
+      if (autoPay.charged) invoice.status = 'paid'
+      else if ('initiated' in autoPay && autoPay.initiated) invoice.status = 'processing'
+      creditSummary.results.push({ invoiceId: invoice.id, kind: 'credit_remainder_autopay', ...autoPay })
+    } catch (error) {
+      console.error('Due-credit AutoPay could not be verified:', invoice.id, error)
+      creditSummary.autopayFailed += 1
+      const refreshed = await admin.from('invoices').select('status,total_due').eq('id', invoice.id).single()
+      if (refreshed.error) return NextResponse.json({ error: 'AutoPay status could not be verified.' }, { status: 500 })
+      invoice.status = refreshed.data.status
+      invoice.total_due = refreshed.data.total_due
+    }
   }
 
-  const openInvoices = (invoices || []).filter(isInvoiceOutstanding)
+  const openInvoices = (invoices || []).filter(invoice => invoice.status !== 'processing' && isInvoiceOutstanding(invoice))
   const invoiceIds = openInvoices.map((invoice) => invoice.id)
   const { data: waiverRows, error: waiverError } = invoiceIds.length
     ? await admin

@@ -350,6 +350,18 @@ export async function POST(request: Request) {
       idempotencyKey: `invoice-checkout-${checkoutFingerprint}`,
     })
 
+    const latest = await admin.from('invoices').select('id,status,total_due').in('id', verifiedInvoiceIds)
+    if (latest.error) throw latest.error
+    const latestById = new Map(latest.data.map(invoice => [String(invoice.id), invoice]))
+    const balanceChanged = invoices.some(invoice => {
+      const current = latestById.get(String(invoice.id))
+      return !current || current.status !== invoice.status || Number(current.total_due) !== Number(invoice.total_due)
+    })
+    if (balanceChanged || session.status !== 'open') {
+      if (session.status === 'open') await stripe.checkout.sessions.expire(session.id)
+      return NextResponse.json({ error: 'An invoice changed while checkout was opening. Refresh your invoices and check the current balance.' }, { status: 409 })
+    }
+
     return NextResponse.json({
       success: true,
       id: session.id,
