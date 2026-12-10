@@ -1,3 +1,4 @@
+import { CANCELLED_NEW_YEARS_EVE_2026_ID } from '../../../../lib/cancelled-events'
 import { createClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 import { withCronFailureAlert } from '../../../../lib/cron-failure-alert'
@@ -36,6 +37,7 @@ async function runCron(request: Request) {
     admin
       .from('events')
       .select('id,title,event_date,description')
+      .neq('id', CANCELLED_NEW_YEARS_EVE_2026_ID)
       .gte('event_date', today.iso)
       .lte('event_date', through)
       .order('event_date', { ascending: true }),

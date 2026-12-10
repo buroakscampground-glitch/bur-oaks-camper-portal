@@ -1,3 +1,4 @@
+import { CANCELLED_NEW_YEARS_EVE_2026_ID } from '../../../lib/cancelled-events'
 import { NextResponse } from 'next/server'
 import { eventFlyers2026 } from '../../../lib/event-flyers'
 import { getAuthenticatedContext } from '../../../lib/server-auth'
@@ -60,6 +61,7 @@ async function resolveEvent(
       .from('events')
       .select('*')
       .eq('id', eventId)
+      .neq('id', CANCELLED_NEW_YEARS_EVE_2026_ID)
       .maybeSingle()
 
     if (error) throw error

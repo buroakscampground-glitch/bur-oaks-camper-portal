@@ -1,0 +1,1 @@
+export const CANCELLED_NEW_YEARS_EVE_2026_ID = 'b7292486-ab9d-4a5e-b522-2a6b5826d58b'

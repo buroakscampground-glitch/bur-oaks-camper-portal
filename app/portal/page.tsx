@@ -1,5 +1,6 @@
 'use client'
 
+import { CANCELLED_NEW_YEARS_EVE_2026_ID } from '../../lib/cancelled-events'
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
@@ -422,6 +423,7 @@ export default function CamperPortalPage() {
             supabase
               .from('events')
               .select('*')
+              .neq('id', CANCELLED_NEW_YEARS_EVE_2026_ID)
               .gte('event_date', today)
               .order('event_date', { ascending: true })
               .limit(12),

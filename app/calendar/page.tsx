@@ -1,5 +1,6 @@
 'use client'
 
+import { CANCELLED_NEW_YEARS_EVE_2026_ID } from '../../lib/cancelled-events'
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { AlertTriangle, CalendarDays, CheckCircle2, Download, Loader2, MapPin, PartyPopper, UsersRound } from 'lucide-react'
@@ -55,7 +56,7 @@ export default function CalendarPage() {
       if (!camperData) throw new Error('Your camper account could not be found.')
 
       const [eventResult, rsvpResult] = await Promise.all([
-        supabase.from('events').select('*').order('event_date', { ascending: true }),
+        supabase.from('events').select('*').neq('id', CANCELLED_NEW_YEARS_EVE_2026_ID).order('event_date', { ascending: true }),
         supabase.from('event_rsvps').select('*'),
       ])
 
