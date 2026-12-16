@@ -61,16 +61,20 @@ export default function StripeDepositsPage() {
     }
   }
 
-  async function printPayout() {
-    if (!selected) return
-    if (!window.confirm(`Print the exact ${money(selected.amountCents)} Stripe deposit breakdown on both office printers?`)) return
-    setWorking('print')
+  async function printPayout(secondOnly: boolean) {
+    if (!selected || working) return
+    const destination = secondOnly ? 'the second Epson only' : 'both office printers'
+    if (!window.confirm(`Print the exact ${money(selected.amountCents)} Stripe deposit breakdown on ${destination}?`)) return
+    const action = secondOnly ? 'print-second' : 'print'
+    setWorking(action)
     setMessage('')
     try {
-      await api('/api/admin-stripe-payouts', { method: 'POST', body: JSON.stringify({ action: 'print', payoutId: selected.id }) })
-      setMessage('The detailed Stripe deposit report was sent to both office printers.')
-      await loadPayouts()
-      await openPayout(selected.id)
+      await api('/api/admin-stripe-payouts', { method: 'POST', body: JSON.stringify({ action, payoutId: selected.id }) })
+      if (!secondOnly) {
+        await loadPayouts()
+        await openPayout(selected.id)
+      }
+      setMessage(`The detailed Stripe deposit report was sent to ${destination}.`)
     } catch (error: any) {
       setMessage(error.message)
     } finally {
@@ -127,7 +131,10 @@ export default function StripeDepositsPage() {
             {!selected ? <div className="stripe-deposit-empty">{loading || working ? 'Matching Stripe deposits to invoices…' : 'Choose a bank deposit.'}</div> : <>
               <div className="stripe-deposit-title">
                 <div><small>EXPECTED BANK DEPOSIT</small><h2>{money(selected.amountCents)}</h2><p>{date(selected.arrivalDate)} · {selected.status} · {selected.rows.length} Stripe item{selected.rows.length === 1 ? '' : 's'}</p></div>
-                <button type="button" onClick={printPayout} disabled={working === 'print'}><Printer size={17} /> {working === 'print' ? 'Sending…' : selected.printRecord?.status === 'sent' ? 'Reprint details' : 'Print details'}</button>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  <button type="button" onClick={() => printPayout(false)} disabled={!!working}><Printer size={17} /> {working === 'print' ? 'Sending…' : selected.printRecord?.status === 'sent' ? 'Reprint details' : 'Print details'}</button>
+                  <button type="button" onClick={() => printPayout(true)} disabled={!!working}><Printer size={17} /> {working === 'print-second' ? 'Sending…' : 'Print on second Epson only'}</button>
+                </div>
               </div>
 
               <div className={`stripe-deposit-check ${selected.summary.differenceCents === 0 ? 'balanced' : 'warning'}`}>

@@ -1,5 +1,5 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib'
-import { paymentReportPrinterEmails } from './report-printer-emails.ts'
+import { paymentReportPrinterEmails, uniquePrinterEmails } from './report-printer-emails.ts'
 import type { StripePayoutDetail, StripePayoutRow } from './stripe-payout-reconciliation.ts'
 
 type DeliveryResult = { sent: boolean; provider: 'sendgrid' | 'resend' | null; providerMessageId?: string | null; error?: string }
@@ -136,4 +136,14 @@ export async function printStripePayoutReport(detail: StripePayoutDetail) {
   const printers = await Promise.all(printerEmails.map(async (email) => ({ email, delivery: await sendPdf(email, pdfBytes, detail) })))
   const failures = printers.filter((item) => !item.delivery.sent)
   return { pdfBytes, printerEmails, printers, sent: printers.length > 0 && failures.length === 0, error: failures.map((item) => `${item.email}: ${item.delivery.error || 'delivery failed'}`).join(' | ') || undefined }
+}
+
+export async function reprintStripePayoutOnSecondEpson(detail: StripePayoutDetail) {
+  const printers = uniquePrinterEmails([process.env.PAYMENT_REPORT_PRINTER_EMAILS])
+  if (printers.length !== 2) {
+    throw new Error('Two payment report printers must be configured to reprint on the second Epson.')
+  }
+
+  const result = await sendPdf(printers[1], await buildStripePayoutPdf(detail), detail)
+  if (!result.sent) throw new Error(result.error || 'The second Epson reprint could not be sent.')
 }

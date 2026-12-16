@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import Stripe from 'stripe'
 import { getAuthenticatedContext } from '../../../lib/server-auth'
 import { loadStripePayoutDetail } from '../../../lib/stripe-payout-reconciliation'
+import { reprintStripePayoutOnSecondEpson } from '../../../lib/stripe-payout-report'
 import { reconcileAndPrintStripePayout } from '../../../lib/stripe-payout-printing'
 import { reportOperationalFailure, supportReferenceMessage } from '../../../lib/operational-errors'
 
@@ -101,14 +102,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: true, ...result })
     }
     const detail = await loadStripePayoutDetail(stripe, context.admin, payoutId)
+    if (action === 'print-second') {
+      await reprintStripePayoutOnSecondEpson(detail)
+      return NextResponse.json({ success: true })
+    }
     return NextResponse.json({ success: true, detail })
   } catch (error: unknown) {
+    const printing = action === 'print' || action === 'print-second'
     const requestId = reportOperationalFailure(request, {
-      operation: action === 'print' ? 'stripe-payout-print' : 'stripe-payout-reconcile',
+      operation: printing ? 'stripe-payout-print' : 'stripe-payout-reconcile',
       actorRole: 'admin',
       identifiers: { payoutId },
     }, error)
-    const message = action === 'print'
+    const message = printing
       ? 'The print result could not be confirmed. Check the Epson printer before retrying.'
       : 'This Stripe deposit could not be reconciled. Please try again.'
     return NextResponse.json({ error: supportReferenceMessage(message, requestId), requestId }, { status: 500 })

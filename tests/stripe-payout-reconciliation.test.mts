@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { invoiceIdsFromMetadata, isPayoutComponentTransaction, summarizePayoutRows, type StripePayoutRow } from '../lib/stripe-payout-reconciliation.ts'
-import { buildStripePayoutPdf } from '../lib/stripe-payout-report.ts'
+import { buildStripePayoutPdf, reprintStripePayoutOnSecondEpson } from '../lib/stripe-payout-report.ts'
 import { PDFDocument } from 'pdf-lib'
 import { payoutPrintReservationDecision } from '../lib/stripe-payout-printing.ts'
 
@@ -68,4 +68,40 @@ test('creates a printable itemized deposit report', async () => {
   const bytes = await buildStripePayoutPdf({ id: 'po_test', amountCents: payoutCents, currency: 'usd', status: 'paid', created: '2026-09-02T13:00:00Z', arrivalDate: '2026-09-03T13:00:00Z', automatic: true, method: 'standard', rows, summary: summarizePayoutRows(rows, payoutCents) })
   const pdf = await PDFDocument.load(bytes)
   assert.equal(pdf.getPageCount(), 2)
+})
+
+test('a second-Epson reprint sends one PDF to only the second configured address', async (context) => {
+  const settings = {
+    PAYMENT_REPORT_PRINTER_EMAILS: 'first@example.com,second@example.com',
+    SENDGRID_API_KEY: 'test-key',
+    SENDGRID_FROM: 'office@example.com',
+  }
+  const original = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]))
+  Object.assign(process.env, settings)
+  context.after(() => {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  const provider = context.mock.method(globalThis, 'fetch', async (_url, request) => {
+    const body = JSON.parse(String(request?.body))
+    assert.deepEqual(body.personalizations[0].to, [{ email: 'second@example.com' }])
+    assert.equal(body.personalizations.length, 1)
+    assert.equal(body.attachments[0].type, 'application/pdf')
+    return new Response(null, { status: 202 })
+  })
+  await reprintStripePayoutOnSecondEpson({
+    id: 'po_test',
+    amountCents: 0,
+    currency: 'usd',
+    status: 'paid',
+    created: '2026-09-02T13:00:00Z',
+    arrivalDate: '2026-09-03T13:00:00Z',
+    automatic: true,
+    method: 'standard',
+    rows: [],
+    summary: summarizePayoutRows([], 0),
+  })
+  assert.equal(provider.mock.callCount(), 1)
 })
