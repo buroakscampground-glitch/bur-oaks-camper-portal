@@ -1,5 +1,5 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib'
-import { uniquePrinterEmails } from './report-printer-emails.ts'
+import { paymentReportPrinterEmails } from './report-printer-emails.ts'
 import type { StripePayoutDetail, StripePayoutRow } from './stripe-payout-reconciliation.ts'
 
 type DeliveryResult = { sent: boolean; provider: 'sendgrid' | 'resend' | null; providerMessageId?: string | null; error?: string }
@@ -132,14 +132,7 @@ async function sendPdf(to: string, pdfBytes: Uint8Array, detail: StripePayoutDet
 
 export async function printStripePayoutReport(detail: StripePayoutDetail) {
   const pdfBytes = await buildStripePayoutPdf(detail)
-  const printerEmails = uniquePrinterEmails([
-    process.env.PAYMENT_REPORT_PRINTER_EMAILS,
-    process.env.PUMP_OUT_PRINTER_EMAIL,
-    process.env.PUMP_OUT_SECOND_PRINTER_EMAIL,
-    process.env.PUMP_OUT_ADDITIONAL_PRINTER_EMAILS,
-    'una63106xie2gt@print.epsonconnect.com',
-    'hcv125660p5464@print.epsonconnect.com',
-  ])
+  const printerEmails = paymentReportPrinterEmails()
   const printers = await Promise.all(printerEmails.map(async (email) => ({ email, delivery: await sendPdf(email, pdfBytes, detail) })))
   const failures = printers.filter((item) => !item.delivery.sent)
   return { pdfBytes, printerEmails, printers, sent: printers.length > 0 && failures.length === 0, error: failures.map((item) => `${item.email}: ${item.delivery.error || 'delivery failed'}`).join(' | ') || undefined }

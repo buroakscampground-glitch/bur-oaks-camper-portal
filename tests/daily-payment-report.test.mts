@@ -3,6 +3,17 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { PDFDocument } from 'pdf-lib'
 import { buildDailyPaymentPdf, sendDailyPaymentPrint } from '../lib/daily-payment-report.ts'
+import { paymentReportPrinterEmails } from '../lib/report-printer-emails.ts'
+
+test('explicit payment report destinations take precedence over other printers', () => {
+  assert.deepEqual(paymentReportPrinterEmails({
+    PAYMENT_REPORT_PRINTER_EMAILS: 'first@example.com, second@example.com, FIRST@example.com',
+    PUMP_OUT_SECOND_PRINTER_EMAIL: 'old@example.com',
+  }), ['first@example.com', 'second@example.com'])
+  assert.ok(paymentReportPrinterEmails({
+    PUMP_OUT_SECOND_PRINTER_EMAIL: 'legacy@example.com',
+  }).includes('legacy@example.com'))
+})
 
 function payment(index: number) {
   return {

@@ -1,6 +1,6 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { uniquePrinterEmails } from './report-printer-emails.ts'
+import { paymentReportPrinterEmails } from './report-printer-emails.ts'
 
 type PaymentCamperRow = { first_name?: string | null; last_name?: string | null; lot_number?: string | null }
 
@@ -218,12 +218,5 @@ export async function loadDailyPaymentReport(client: SupabaseClient, reportDate:
 }
 
 export function dailyPaymentPrinters() {
-  return uniquePrinterEmails([
-    process.env.PAYMENT_REPORT_PRINTER_EMAILS,
-    process.env.PUMP_OUT_PRINTER_EMAIL,
-    process.env.PUMP_OUT_SECOND_PRINTER_EMAIL,
-    process.env.PUMP_OUT_ADDITIONAL_PRINTER_EMAILS,
-    'una63106xie2gt@print.epsonconnect.com',
-    'hcv125660p5464@print.epsonconnect.com',
-  ])
+  return paymentReportPrinterEmails()
 }
