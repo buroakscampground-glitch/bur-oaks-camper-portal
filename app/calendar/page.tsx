@@ -1,5 +1,6 @@
 'use client'
 
+import { sickOfWinterEvent } from '../../lib/sick-of-winter-event'
 import { CANCELLED_NEW_YEARS_EVE_2026_ID } from '../../lib/cancelled-events'
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
@@ -111,7 +112,9 @@ export default function CalendarPage() {
     const today = new Date().toISOString().split('T')[0]
     return !event.event_date || event.event_date >= today
   })
-  const featuredEvent = upcomingEvents[0] || events[0]
+  const winterParty = upcomingEvents.find((event) => event.id === sickOfWinterEvent.id)
+  const featuredEvent = winterParty || upcomingEvents[0] || events[0]
+  const displayedEvents = winterParty ? [winterParty, ...events.filter((event) => event.id !== winterParty.id)] : events
 
   return (
     <main className="camper-events-page">
@@ -124,13 +127,14 @@ export default function CalendarPage() {
           <div className="camper-featured-event">
             <small>FEATURED NEXT</small>
             <strong>{featuredEvent.title}</strong>
+            {winterParty && <a href="#winter-party">RSVP for the Sick of Winter Party</a>}
             <span><CalendarDays size={15} /> {featuredEvent.event_date || 'Date coming soon'}</span>
           </div>
         )}
       </section>
 
       <div className="camper-events-shell">
-        <EventFlyerShowcase context="portal" limit={6} />
+        {!winterParty && <EventFlyerShowcase context="portal" limit={6} />}
         {message && <p className="portal-refresh-notice" role="status">{message}</p>}
 
         <section className="camper-event-rsvp-guide" aria-label="How event RSVPs work">
@@ -154,16 +158,21 @@ export default function CalendarPage() {
         </section>
 
         <div className="camper-event-grid">
-          {events.map((event) => {
+          {displayedEvents.map((event) => {
+            const isWinterParty = event.id === winterParty?.id
             const eventRsvps = rsvps.filter((r) => r.event_id === event.id)
             const myRsvp = eventRsvps.find((r) => r.camper_id === camper?.id)
 
             return (
-              <section className="camper-event-card" key={event.id}>
-                <div className="camper-event-art">
+              <section className="camper-event-card" id={isWinterParty ? 'winter-party' : undefined} key={event.id}>
+                {isWinterParty ? (
+                  <a className="camper-winter-flyer" href={sickOfWinterEvent.flyer} target="_blank" rel="noreferrer">
+                    <img src={sickOfWinterEvent.flyer} width={1169} height={1280} alt={sickOfWinterEvent.flyerAlt} />
+                  </a>
+                ) : <div className="camper-event-art">
                   <CalendarDays size={32} />
                   <span>{event.event_date ? new Date(`${event.event_date}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'Soon'}</span>
-                </div>
+                </div>}
                 <div className="camper-event-copy">
                   <small>BUR OAKS EVENT</small>
                   <h2>{event.title}</h2>
@@ -211,6 +220,7 @@ export default function CalendarPage() {
             </section>
           )}
         </div>
+        {winterParty && <EventFlyerShowcase context="portal" limit={6} />}
       </div>
     </main>
   )

@@ -1,5 +1,6 @@
 'use client'
 
+import { sickOfWinterEvent } from '../../lib/sick-of-winter-event'
 import { CANCELLED_NEW_YEARS_EVE_2026_ID } from '../../lib/cancelled-events'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -636,7 +637,7 @@ export default function CamperPortalPage() {
 
     eventRsvpSavingRef.current = eventId
     setEventRsvpSaving(eventId)
-    setEventRsvpMessage('Saving your New Year’s Eve RSVP…')
+    setEventRsvpMessage('Saving your RSVP…')
 
     try {
       const { data: { session } } = await supabase.auth.getSession()
@@ -830,12 +831,8 @@ export default function CamperPortalPage() {
     ? `/invoices?view=${dueDateTimingBucket(nextScheduledRent.dueDate)}#invoices-due-now`
     : '/invoices'
   const nextEvent = events[0]
-  const newYearsEveEvent = events.find((event) => (
-    event.event_date === '2026-12-31' || /new year'?s eve/i.test(String(event.title || ''))
-  ))
-  const newYearsEveResponse = eventRsvps.find(
-    (rsvp) => String(rsvp.event_id) === String(newYearsEveEvent?.id || '')
-  )?.response || ''
+  const winterParty = events.find((event) => event.id === sickOfWinterEvent.id)
+  const winterPartyResponse = eventRsvps.find((rsvp) => rsvp.event_id === winterParty?.id)?.response || ''
   const documentsNeedingSignature = documents.filter(
     (document) =>
       document.signature_status !== 'signed' &&
@@ -1228,6 +1225,62 @@ export default function CamperPortalPage() {
           <div className="portal-premium-season"><span aria-hidden="true">{seasonalTheme.symbol}</span><strong>{seasonalTheme.label}</strong><small>{seasonalTheme.detail}</small></div>
         </header>
 
+        {winterParty && (
+          <section className="portal-nye-rsvp" id="winter-party-rsvp" aria-labelledby="winter-party-rsvp-title">
+            <div className="portal-nye-rsvp-heading">
+              {lowDataMode ? <span aria-hidden="true"><PartyPopper size={28} /></span> : (
+                <a className="portal-winter-flyer" href={sickOfWinterEvent.flyer} target="_blank" rel="noreferrer">
+                  <img src={sickOfWinterEvent.flyer} width={1169} height={1280} alt={sickOfWinterEvent.flyerAlt} />
+                </a>
+              )}
+              <div>
+                <small>SATURDAY · JANUARY 30</small>
+                <h2 id="winter-party-rsvp-title">{winterParty.title}</h2>
+                <p>Pampered Chef at 11 AM, dinner at 5 PM, and Unbroken from 7 to 11 PM.</p>
+              </div>
+            </div>
+            <div className="portal-nye-rsvp-actions" role="group" aria-label="Choose your Sick of Winter Party RSVP">
+              <button
+                type="button"
+                className={winterPartyResponse === 'Going' ? 'selected' : ''}
+                disabled={Boolean(eventRsvpSaving)}
+                aria-pressed={winterPartyResponse === 'Going'}
+                onClick={() => saveEventRsvp(String(winterParty.id), 'Going')}
+              >
+                <CheckCircle2 size={19} /> Going
+              </button>
+              <button
+                type="button"
+                className={winterPartyResponse === 'Maybe' ? 'selected' : ''}
+                disabled={Boolean(eventRsvpSaving)}
+                aria-pressed={winterPartyResponse === 'Maybe'}
+                onClick={() => saveEventRsvp(String(winterParty.id), 'Maybe')}
+              >
+                Maybe
+              </button>
+              <button
+                type="button"
+                className={`decline ${winterPartyResponse === 'Not Going' ? 'selected' : ''}`}
+                disabled={Boolean(eventRsvpSaving)}
+                aria-pressed={winterPartyResponse === 'Not Going'}
+                onClick={() => saveEventRsvp(String(winterParty.id), 'Not Going')}
+              >
+                Can’t make it
+              </button>
+            </div>
+            <div className="portal-nye-rsvp-foot">
+              <p role="status" aria-live="polite">
+                {eventRsvpSaving === String(winterParty.id)
+                  ? 'Saving your RSVP…'
+                  : eventRsvpMessage || (winterPartyResponse
+                    ? `Your RSVP is saved: ${winterPartyResponse === 'Not Going' ? 'Can’t make it' : winterPartyResponse}.`
+                    : 'Tap once to RSVP. You can change your answer anytime.')}
+              </p>
+              <a href="/calendar#winter-party">See event details <ArrowRight size={15} /></a>
+            </div>
+          </section>
+        )}
+
         <section className={`portal-data-saver ${lowDataMode ? 'active' : ''}`} aria-label="Portal data use">
           <div>
             <strong>{lowDataMode ? 'Data saver is on' : 'Full portal is on'}</strong>
@@ -1309,57 +1362,7 @@ export default function CamperPortalPage() {
             <a href={dinnerSignupHref(nextDinner?.date)}><Soup size={21} /><span><small>NEXT SATURDAY DINNER</small><strong>{nextDinner?.menu || 'View dinner schedule'}</strong></span><ChevronRight size={17} /></a>
           </div>
 
-          {newYearsEveEvent && (
-            <section className="portal-nye-rsvp" aria-labelledby="portal-nye-rsvp-title">
-              <div className="portal-nye-rsvp-heading">
-                <span aria-hidden="true"><PartyPopper size={28} /></span>
-                <div>
-                  <small>THURSDAY · DECEMBER 31</small>
-                  <h2 id="portal-nye-rsvp-title">{newYearsEveEvent.title}</h2>
-                  <p>{newYearsEveEvent.description || 'Celebrate New Year’s Eve with your Bur Oaks campground family.'}</p>
-                </div>
-              </div>
-              <div className="portal-nye-rsvp-actions" role="group" aria-label="Choose your New Year’s Eve RSVP">
-                <button
-                  type="button"
-                  className={newYearsEveResponse === 'Going' ? 'selected' : ''}
-                  disabled={Boolean(eventRsvpSaving)}
-                  aria-pressed={newYearsEveResponse === 'Going'}
-                  onClick={() => saveEventRsvp(String(newYearsEveEvent.id), 'Going')}
-                >
-                  <CheckCircle2 size={19} /> Going
-                </button>
-                <button
-                  type="button"
-                  className={newYearsEveResponse === 'Maybe' ? 'selected' : ''}
-                  disabled={Boolean(eventRsvpSaving)}
-                  aria-pressed={newYearsEveResponse === 'Maybe'}
-                  onClick={() => saveEventRsvp(String(newYearsEveEvent.id), 'Maybe')}
-                >
-                  Maybe
-                </button>
-                <button
-                  type="button"
-                  className={`decline ${newYearsEveResponse === 'Not Going' ? 'selected' : ''}`}
-                  disabled={Boolean(eventRsvpSaving)}
-                  aria-pressed={newYearsEveResponse === 'Not Going'}
-                  onClick={() => saveEventRsvp(String(newYearsEveEvent.id), 'Not Going')}
-                >
-                  Can’t make it
-                </button>
-              </div>
-              <div className="portal-nye-rsvp-foot">
-                <p role="status" aria-live="polite">
-                  {eventRsvpSaving === String(newYearsEveEvent.id)
-                    ? 'Saving your RSVP…'
-                    : eventRsvpMessage || (newYearsEveResponse
-                      ? `Your RSVP is saved: ${newYearsEveResponse === 'Not Going' ? 'Can’t make it' : newYearsEveResponse}.`
-                      : 'Tap once to RSVP. You can change your answer anytime.')}
-                </p>
-                <a href="/calendar">See all event details <ArrowRight size={15} /></a>
-              </div>
-            </section>
-          )}
+
         </section>
 
         <details className="portal-all-tools" id="portal-all-tools">

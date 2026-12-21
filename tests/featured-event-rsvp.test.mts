@@ -4,12 +4,12 @@ import test from 'node:test'
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 
-test('New Year’s Eve is promoted on the camper home screen with one-tap choices', () => {
+test('The Sick of Winter Party is promoted on the camper home screen with one-tap choices', () => {
   const source = read('app/portal/page.tsx')
 
-  assert.match(source, /event\.event_date === '2026-12-31'/)
+  assert.match(source, /event\.id === sickOfWinterEvent\.id/)
   assert.match(source, /className="portal-nye-rsvp"/)
-  assert.match(source, /Choose your New Year’s Eve RSVP/)
+  assert.match(source, /Choose your Sick of Winter Party RSVP/)
   assert.match(source, /> Going/)
   assert.match(source, />\s*Maybe\s*</)
   assert.match(source, /Can’t make it/)
