@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { sickOfWinterEvent } from '../../lib/sick-of-winter-event'
 import { todayInCentral } from '../../lib/invoice-balance'
 import type { LotRentScheduleEntry } from '../../lib/camper-lot-rent-schedule'
 
@@ -332,7 +333,12 @@ async function installSyntheticCamperWriteSession(page: Page) {
   const accessToken = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode({ sub: 'write-check-user', email: 'write-check@example.invalid', role: 'authenticated', exp: now + 3600 })}.write-check`
   const user = { id: 'write-check-user', aud: 'authenticated', role: 'authenticated', email: 'write-check@example.invalid', user_metadata: {}, app_metadata: {}, created_at: new Date(0).toISOString() }
   const camper = { id: 'write-check-camper', lot_number: 'TEST', first_name: 'Write', last_name: 'Check', email: user.email, role: 'camper', active: true }
-  const newYearsEvent = { id: '4a98e841-cbde-48fd-9c4a-8baee8f47203', title: "New Year's Eve at Bur Oaks", description: 'Ring in the New Year with your Bur Oaks campground family.', event_date: '2026-12-31' }
+  const winterParty = {
+    id: sickOfWinterEvent.id,
+    title: 'Sick of Winter Party',
+    description: 'Dinner at 5 PM and Unbroken from 7 to 11 PM.',
+    event_date: new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10),
+  }
 
   await page.addInitScript(({ session }) => {
     const originalGetItem = Storage.prototype.getItem
@@ -357,11 +363,11 @@ async function installSyntheticCamperWriteSession(page: Page) {
       return
     }
     if (url.pathname === '/rest/v1/events') {
-      await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'content-range': '0-0/1' }, body: JSON.stringify([newYearsEvent]) })
+      await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'content-range': '0-0/1' }, body: JSON.stringify([winterParty]) })
       return
     }
     if (url.pathname === '/rest/v1/event_rsvps') {
-      const rows = eventRsvp ? [{ event_id: newYearsEvent.id, camper_id: camper.id, response: eventRsvp }] : []
+      const rows = eventRsvp ? [{ event_id: winterParty.id, camper_id: camper.id, response: eventRsvp }] : []
       await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'content-range': rows.length ? '0-0/1' : '*/0' }, body: JSON.stringify(rows) })
       return
     }
@@ -900,19 +906,27 @@ test('camper pump-out explains duplicate, rejection, and unknown results safely'
   expect(synthetic.pumpPosts()).toBe(3)
 })
 
-test('camper home makes the New Year’s Eve RSVP a one-tap phone action', async ({ page }, testInfo) => {
+test('camper home makes the Sick of Winter Party RSVP a one-tap phone action', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'phone-360', 'One phone width proves the isolated RSVP journey.')
   const synthetic = await installSyntheticCamperWriteSession(page)
   await page.goto('/portal')
 
-  const card = page.locator('.portal-nye-rsvp')
-  await expect(card.getByRole('heading', { name: "New Year's Eve at Bur Oaks" })).toBeVisible()
+  const card = page.locator('#winter-party-rsvp')
+  await expect(card.getByRole('heading', { name: 'Sick of Winter Party' })).toBeVisible()
+  await expect(card.getByRole('img', { name: sickOfWinterEvent.flyerAlt })).toBeVisible()
   const going = card.getByRole('button', { name: 'Going' })
   expect((await going.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44)
   await going.evaluate((button: HTMLButtonElement) => { button.click(); button.click() })
   await expect(card.getByRole('status')).toContainText('Saved — going')
   await expect(going).toHaveAttribute('aria-pressed', 'true')
   expect(synthetic.eventRsvpPosts()).toBe(1)
+  await expectNoHorizontalOverflow(page)
+
+  await card.getByRole('link', { name: 'See event details' }).click()
+  const calendarCard = page.locator('#winter-party')
+  await expect(calendarCard.getByRole('heading', { name: 'Sick of Winter Party' })).toBeVisible()
+  await expect(calendarCard.getByText('Your RSVP:', { exact: false })).toContainText('Going')
+  await expect(calendarCard.getByRole('img', { name: sickOfWinterEvent.flyerAlt })).toBeVisible()
   await expectNoHorizontalOverflow(page)
 })
 
