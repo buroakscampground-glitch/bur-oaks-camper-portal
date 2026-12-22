@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import { getAuthenticatedContext } from '../../../lib/server-auth'
 import { createFinalInvoiceToken } from '../../../lib/final-invoice-token'
+import { isInvoiceClosed } from '../../../lib/invoice-balance'
+import { sendInvoiceText, todayInCentral } from '../../../lib/invoice-texting'
 import { getSiteUrl } from '../../../lib/site-url'
 import { formatSmsPhone, isTwilioConfigured, sendTwilioSms } from '../../../lib/twilio-sms'
 
@@ -45,13 +47,44 @@ export async function POST(request: Request) {
   }
 
   const camper = invoiceCamper(invoice)
-  if (!camper || camper.active !== false) {
-    return NextResponse.json({ error: 'Private final-payment links are only used for archived campers.' }, { status: 400 })
+  if (!camper) {
+    return NextResponse.json({ error: 'The invoice account could not be found.' }, { status: 404 })
   }
 
   const status = String(invoice.status || '').toLowerCase()
   if (status === 'paid' || status === 'processing') {
     return NextResponse.json({ error: status === 'paid' ? 'This invoice is already paid.' : 'A payment is already processing.' }, { status: 400 })
+  }
+
+  if (isInvoiceClosed(invoice) || status === 'draft' || Number(invoice.total_due || 0) <= 0) {
+    return NextResponse.json({ error: 'This invoice has no payable balance.' }, { status: 400 })
+  }
+
+  if (camper.active !== false) {
+    const today = todayInCentral()
+    const result = await sendInvoiceText({
+      client: context.admin,
+      invoiceId,
+      kind: 'past_due',
+      automationKey: `invoice-private-office-${today}`,
+      reminderDate: today,
+      sentBy: context.user.email || 'office',
+      targetPhone: phone,
+    })
+    if (result.status === 'sent') {
+      return NextResponse.json({ success: true, sent: true, phone })
+    }
+    if (result.status === 'skipped' && result.reason?.startsWith('Every eligible phone')) {
+      const { data: delivery } = await context.admin.from('text_reminders')
+        .select('id').eq('invoice_id', invoiceId).eq('recipient_phone', phone)
+        .eq('reminder_date', today).like('automation_key', `invoice-private-office-${today}%`)
+        .eq('status', 'sent').limit(1).maybeSingle()
+      if (delivery) {
+        return NextResponse.json({ success: true, skipped: true, message: 'This private payment link was already texted to that number today.' })
+      }
+      return NextResponse.json({ error: 'The earlier attempt could not be verified. Review the text log before retrying.' }, { status: 409 })
+    }
+    return NextResponse.json({ error: result.error || result.reason || 'The private payment link could not be sent.' }, { status: 400 })
   }
 
   const token = createFinalInvoiceToken(String(invoice.id), String(camper.id))

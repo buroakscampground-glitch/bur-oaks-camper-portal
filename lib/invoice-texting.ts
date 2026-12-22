@@ -19,6 +19,7 @@ type SendInvoiceTextOptions = {
   automationKey: string
   reminderDate: string
   sentBy?: string | null
+  targetPhone?: string
 }
 
 type InvoiceTextRow = {
@@ -101,6 +102,7 @@ export async function sendInvoiceText({
   automationKey,
   reminderDate,
   sentBy = 'automation',
+  targetPhone,
 }: SendInvoiceTextOptions) {
   if (!isTwilioConfigured()) {
     return { status: 'skipped', reason: 'Twilio is not connected yet.' }
@@ -137,12 +139,12 @@ export async function sendInvoiceText({
   }
 
   const dailyElectricText = automationKey.startsWith('invoice-electric-late-daily-')
-  if (dailyElectricText && (
-    dailyElectricLateFeeTextKey(invoiceRow, reminderDate) !== automationKey ||
-    !isInvoiceOutstanding(invoiceRow) ||
+  if ((dailyElectricText || targetPhone) && (
+    (dailyElectricText && dailyElectricLateFeeTextKey(invoiceRow, reminderDate) !== automationKey) ||
+    !isInvoiceOutstanding(invoiceRow) || invoiceStatus === 'draft' ||
     !(Number(invoiceRow.total_due) > 0)
   )) {
-    return { status: 'skipped', reason: 'No unpaid electric balance with a late fee remains.' }
+    return { status: 'skipped', reason: 'This invoice has no balance eligible for a payment text.' }
   }
 
   const camper = invoiceCamper(invoiceRow)
@@ -186,8 +188,11 @@ export async function sendInvoiceText({
     }
   }
 
+  const matchingRecipients = targetPhone
+    ? recipients.filter((recipient) => recipient.phone === targetPhone)
+    : recipients
   const uniqueRecipients = Array.from(
-    new Map(recipients.map((recipient) => [recipient.phone, recipient])).values()
+    new Map(matchingRecipients.map((recipient) => [recipient.phone, recipient])).values()
   )
   if (!uniqueRecipients.length) {
     return { status: 'skipped', reason: 'No opted-in phone numbers are available for this invoice.' }

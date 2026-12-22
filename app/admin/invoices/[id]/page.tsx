@@ -175,7 +175,7 @@ export default function InvoiceDetailPage() {
       if (invoiceResult.data?.id && !manualPaymentAmount) {
         setManualPaymentAmount(String(Number(invoiceResult.data.total_due || 0).toFixed(2)))
       }
-      if (!finalPaymentPhone && invoiceResult.data?.campers?.phone) {
+      if (!finalPaymentPhone && invoiceResult.data?.campers?.active === false && invoiceResult.data.campers.phone) {
         setFinalPaymentPhone(String(invoiceResult.data.campers.phone))
       }
       setInvoiceItems(itemResult.data || [])
@@ -714,14 +714,14 @@ export default function InvoiceDetailPage() {
           </div>
         </section>
 
-        {invoice?.campers?.active === false && !isPaid && !isProcessing && !isClosed && (
+        {invoice?.campers?.id && !isPaid && !isProcessing && !isClosed && Number(invoice.total_due) > 0 && (
           <section className="admin-quick-text">
             <div className="admin-quick-text-heading">
               <span><CreditCard size={18} /></span>
               <div>
-                <small>FINAL BILLING</small>
+                <small>INVOICE PAYMENT</small>
                 <h2>Text a private payment link</h2>
-                <p>This opens only this invoice. It does not restore camper-portal access and closes after online or manually recorded payment.</p>
+                <p>Send this invoice to one mobile number. The recipient can pay without signing in.</p>
               </div>
             </div>
             <label>
