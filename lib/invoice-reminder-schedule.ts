@@ -59,3 +59,12 @@ export function pastDueReminderMilestone(daysPastDue: number) {
 export function shouldAssessLateFee(daysPastDue: number, warningCompletedBeforeToday: boolean) {
   return daysPastDue >= LATE_FEE_ASSESSMENT_DAY && warningCompletedBeforeToday
 }
+
+export function dailyElectricLateFeeTextKey(
+  invoice: { invoice_type?: unknown; late_fee?: unknown },
+  date: string,
+) {
+  return String(invoice.invoice_type || '').toLowerCase().includes('electric') && Number(invoice.late_fee || 0) > 0
+    ? `invoice-electric-late-daily-${date}`
+    : null
+}

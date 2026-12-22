@@ -6,6 +6,7 @@ import { daysUntilDate, sendInvoiceText, todayInCentral } from '../../../../lib/
 import {
   LATE_FEE_ASSESSMENT_DAY,
   LATE_FEE_WARNING_DAY,
+  dailyElectricLateFeeTextKey,
   pastDueReminderMilestone,
   scheduledInvoiceNoticeKind,
   shouldAssessLateFee,
@@ -62,7 +63,7 @@ async function runCron(request: Request) {
   const today = todayInCentral()
   const { data: invoices, error } = await admin
     .from('invoices')
-    .select('id,camper_id,due_date,status,total_due,late_fee')
+    .select('id,camper_id,due_date,status,total_due,late_fee,invoice_type')
     .neq('status', 'paid')
     .neq('status', 'processing')
     .gt('total_due', 0)
@@ -211,6 +212,7 @@ async function runCron(request: Request) {
     const camper = camperById.get(String(invoice.camper_id || ''))
     const permanentLateFeeExemption = Boolean(camper && hasAccountPolicy(accountPolicies, 'late_fee_exempt', camper, today))
     const lateFeeWaived = permanentLateFeeExemption || waivedInvoiceIds.has(String(invoice.id))
+    let dailyElectricTextKey: string | null = null
     let lateFeeWarningCompletedBeforeToday = Number(invoice.late_fee || 0) > 0
 
     if (!lateFeeWaived && daysPastDue >= LATE_FEE_WARNING_DAY && Number(invoice.late_fee || 0) <= 0) {
@@ -302,12 +304,13 @@ async function runCron(request: Request) {
         lateFeeAppliedNow = true
       }
 
+      dailyElectricTextKey = dailyElectricLateFeeTextKey({ invoice_type: invoice.invoice_type, late_fee: lateFee }, today)
       const [textResult, emailResult] = await Promise.all([
         sendInvoiceText({
           client: admin,
           invoiceId: invoice.id,
-          kind: 'late_fee',
-          automationKey: 'invoice-late-fee',
+          kind: dailyElectricTextKey && !lateFeeAppliedNow ? 'past_due' : 'late_fee',
+          automationKey: dailyElectricTextKey || 'invoice-late-fee',
           reminderDate: today,
           sentBy: 'invoice-reminder-cron',
         }),
@@ -338,7 +341,8 @@ async function runCron(request: Request) {
         text: textResult,
         email: emailResult,
       })
-      const lateFeeStageNeededWork = lateFeeAppliedNow || textResult.status !== 'skipped' || emailResult.status !== 'skipped'
+      const lateFeeStageNeededWork = lateFeeAppliedNow || emailResult.status !== 'skipped' ||
+        (!dailyElectricTextKey && textResult.status !== 'skipped')
       if (lateFeeStageNeededWork) continue
     }
 
@@ -356,14 +360,16 @@ async function runCron(request: Request) {
     const emailAutomationKey = `${automationKey}-email`
 
     const [textResult, emailResult] = await Promise.all([
-      sendInvoiceText({
-        client: admin,
-        invoiceId: invoice.id,
-        kind,
-        automationKey,
-        reminderDate: today,
-        sentBy: 'invoice-reminder-cron',
-      }),
+      dailyElectricTextKey
+        ? Promise.resolve({ status: 'skipped' as const, reason: 'The daily electric text was handled above.' })
+        : sendInvoiceText({
+            client: admin,
+            invoiceId: invoice.id,
+            kind,
+            automationKey,
+            reminderDate: today,
+            sentBy: 'invoice-reminder-cron',
+          }),
       sendInvoiceEmail({
         client: admin,
         invoiceId: invoice.id,

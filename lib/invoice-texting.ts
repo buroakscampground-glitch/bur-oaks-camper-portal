@@ -2,8 +2,9 @@ import { formatSmsPhone, isTwilioConfigured, sendTwilioSms } from './twilio-sms'
 import { portalSmsUrl } from './portal-sms-links'
 import { billingDelegateEmailsForLot, loadAuthorizedContactProfiles, normalizeBillingEmail } from './authorized-billing'
 import { consentedCamperSmsPhones, phoneAutomationKey } from './camper-sms'
-import { daysUntilDate, todayInCentral } from './invoice-reminder-schedule'
+import { dailyElectricLateFeeTextKey, daysUntilDate, todayInCentral } from './invoice-reminder-schedule'
 import type { InvoiceNoticeKind } from './invoice-reminder-schedule'
+import { isInvoiceOutstanding } from './invoice-balance'
 import { isNoBillingLot } from './billing-exemptions'
 import { singleSegmentSms } from './sms-segments'
 import { loadActiveAccountPolicies } from './account-policies'
@@ -138,6 +139,15 @@ export async function sendInvoiceText({
     }
   }
 
+  const dailyElectricText = automationKey.startsWith('invoice-electric-late-daily-')
+  if (dailyElectricText && (
+    dailyElectricLateFeeTextKey(invoiceRow, reminderDate) !== automationKey ||
+    !isInvoiceOutstanding(invoiceRow) ||
+    !(Number(invoiceRow.total_due) > 0)
+  )) {
+    return { status: 'skipped', reason: 'No unpaid electric balance with a late fee remains.' }
+  }
+
   const camper = invoiceCamper(invoiceRow)
   if (!camper?.active) {
     return { status: 'skipped', reason: 'Camper is not active.' }
@@ -172,7 +182,9 @@ export async function sendInvoiceText({
       recipients.push({
         camperId: profile.id,
         phone,
-        automationKey: phone === primaryPhone ? baseKey : phoneAutomationKey(baseKey, phone),
+        automationKey: dailyElectricText
+          ? phoneAutomationKey(automationKey, phone)
+          : phone === primaryPhone ? baseKey : phoneAutomationKey(baseKey, phone),
       })
     }
   }

@@ -4,6 +4,7 @@ import {
   LATE_FEE_ASSESSMENT_DAY,
   LATE_FEE_WARNING_DAY,
   creationInvoiceNoticeKind,
+  dailyElectricLateFeeTextKey,
   daysUntilDate,
   pastDueReminderMilestone,
   scheduledInvoiceNoticeKind,
@@ -53,4 +54,12 @@ test('daily monitoring catches a missed 30-day run without duplicating notices',
   assert.equal(shouldSendUpcomingInvoiceNotice(29, true), false)
   assert.equal(shouldSendUpcomingInvoiceNotice(3, false), false)
   assert.equal(shouldSendUpcomingInvoiceNotice(45, false), false)
+})
+
+test('electric SMS after a late fee gets a stable key for each day', () => {
+  const electric = { invoice_type: 'Electric / Water', late_fee: '20.00' }
+  assert.equal(dailyElectricLateFeeTextKey(electric, '2026-12-22'), 'invoice-electric-late-daily-2026-12-22')
+  assert.notEqual(dailyElectricLateFeeTextKey(electric, '2026-12-22'), dailyElectricLateFeeTextKey(electric, '2026-12-23'))
+  assert.equal(dailyElectricLateFeeTextKey({ ...electric, late_fee: 0 }, '2026-12-22'), null)
+  assert.equal(dailyElectricLateFeeTextKey({ ...electric, invoice_type: 'Lot Rent' }, '2026-12-22'), null)
 })

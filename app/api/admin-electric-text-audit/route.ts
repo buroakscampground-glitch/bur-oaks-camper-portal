@@ -3,7 +3,7 @@ import { authorizedDelegateProfilesForLot } from '../../../lib/authorized-billin
 import type { AuthCamperRecord } from '../../../lib/auth-account-match'
 import { camperSmsPhones } from '../../../lib/camper-sms'
 import { isInvoiceOutstanding, type BalanceInvoice } from '../../../lib/invoice-balance'
-import { daysUntilDate, todayInCentral } from '../../../lib/invoice-reminder-schedule'
+import { dailyElectricLateFeeTextKey, daysUntilDate, todayInCentral } from '../../../lib/invoice-reminder-schedule'
 import { getAuthenticatedContext } from '../../../lib/server-auth'
 import { filterOptedInPhones } from '../../../lib/sms-recipient-filter'
 import { loadActiveAccountPolicies } from '../../../lib/account-policies'
@@ -21,6 +21,7 @@ type SmsConsent = { camper_id?: string | null; phone_number?: string | null; opt
 type ReminderLog = {
   invoice_id?: string | null
   reminder_type?: string | null
+  automation_key?: string | null
   status?: string | null
   recipient_phone?: string | null
   provider_message_id?: string | null
@@ -153,7 +154,7 @@ export async function GET(request: Request) {
   const reminderResult = invoiceIds.length
     ? await context.admin
       .from('text_reminders')
-      .select('id,invoice_id,reminder_type,status,recipient_phone,provider_message_id,error_message,sent_at')
+      .select('id,invoice_id,reminder_type,automation_key,status,recipient_phone,provider_message_id,error_message,sent_at')
       .in('invoice_id', invoiceIds)
       .not('recipient_phone', 'is', null)
       .order('sent_at', { ascending: false })
@@ -174,8 +175,10 @@ export async function GET(request: Request) {
   for (const invoice of invoices) {
     const owner = camperForInvoice(invoice)
     if (!owner?.active) continue
-    const reminderType = expectedReminder(invoice, today)
-    if (!reminderType) continue
+    const expectedType = expectedReminder(invoice, today)
+    if (!expectedType) continue
+    const dailyTextKey = expectedType === 'Late Fee Added' ? dailyElectricLateFeeTextKey(invoice, today) : null
+    const reminderType = dailyTextKey ? 'Daily Past Due Text' : expectedType
     const profiles = [owner, ...authorizedDelegateProfilesForLot(owner.lot_number, campers, policies)]
       .filter((profile, index, all) => profile && all.findIndex((candidate) => String(candidate.id) === String(profile.id)) === index)
     const recipients = Array.from(new Set(profiles.flatMap((profile) => {
@@ -207,7 +210,9 @@ export async function GET(request: Request) {
     for (const phone of recipients) {
       const log = reminderLogs.find((item) =>
         String(item.invoice_id) === String(invoice.id)
-        && String(item.reminder_type) === reminderType
+        && (dailyTextKey
+          ? String(item.automation_key || '').startsWith(`${dailyTextKey}-`)
+          : item.reminder_type === reminderType)
         && String(item.recipient_phone) === String(phone)
       )
       draftRecords.push({
