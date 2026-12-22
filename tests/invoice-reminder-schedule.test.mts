@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
+import { getSiteUrl } from '../lib/site-url.ts'
 import {
   LATE_FEE_ASSESSMENT_DAY,
   LATE_FEE_WARNING_DAY,
@@ -62,4 +64,19 @@ test('electric SMS after a late fee gets a stable key for each day', () => {
   assert.notEqual(dailyElectricLateFeeTextKey(electric, '2026-12-22'), dailyElectricLateFeeTextKey(electric, '2026-12-23'))
   assert.equal(dailyElectricLateFeeTextKey({ ...electric, late_fee: 0 }, '2026-12-22'), null)
   assert.equal(dailyElectricLateFeeTextKey({ ...electric, invoice_type: 'Lot Rent' }, '2026-12-22'), null)
+})
+
+test('invoice emails share the site URL guard that rejects localhost', () => {
+  const original = process.env.NEXT_PUBLIC_SITE_URL
+  try {
+    process.env.NEXT_PUBLIC_SITE_URL = 'http://localhost:3000'
+    assert.equal(getSiteUrl(), 'https://www.buroakscampground.com')
+  } finally {
+    if (original === undefined) delete process.env.NEXT_PUBLIC_SITE_URL
+    else process.env.NEXT_PUBLIC_SITE_URL = original
+  }
+
+  const source = readFileSync(new URL('../lib/invoice-emailing.ts', import.meta.url), 'utf8')
+  assert.match(source, /const siteUrl = getSiteUrl\(\)/)
+  assert.doesNotMatch(source, /process\.env\.NEXT_PUBLIC_SITE_URL/)
 })

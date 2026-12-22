@@ -4,6 +4,7 @@ import type { InvoiceNoticeKind } from './invoice-reminder-schedule'
 import { isNoBillingLot } from './billing-exemptions'
 import { authorizedContactEmails, loadAuthorizedContactProfiles } from './authorized-billing'
 import { loadActiveAccountPolicies } from './account-policies'
+import { getSiteUrl } from './site-url'
 
 type InvoiceEmailKind = InvoiceNoticeKind
 
@@ -476,7 +477,7 @@ export async function sendInvoiceEmail({
     return { status: 'skipped', reason: 'Every account owner and authorized billing email already received this invoice reminder stage.' }
   }
 
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.buroakscampground.com'
+  const siteUrl = getSiteUrl()
   const finalInvoiceToken = isArchivedFinalInvoice
     ? createFinalInvoiceToken(String(invoiceRow.id), String(camper.id))
     : ''
