@@ -1400,6 +1400,21 @@ test('office waitlist turns a synthetic website inquiry into a clear follow-up t
   await expectNoHorizontalOverflow(page)
 })
 
+test('mobile admin exposes common pages and can search the full menu', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'phone-360', 'One phone width verifies the admin menu.')
+  await installSyntheticAdminSession(page)
+  await page.goto('/admin')
+  const shortcuts = page.getByRole('navigation', { name: 'Common admin pages' })
+  await expect(shortcuts.getByRole('link', { name: 'Renewals' })).toHaveAttribute('href', '/admin/renewals')
+  await expect(shortcuts.getByRole('link', { name: 'Billing' })).toHaveAttribute('href', '/admin/invoices')
+  await page.getByRole('button', { name: 'Open admin menu' }).click()
+  const menu = page.getByRole('navigation', { name: 'All admin pages' })
+  await menu.getByRole('searchbox', { name: 'Find an admin page' }).fill('meter review')
+  await expect(menu.getByRole('link', { name: 'Meter Reading Review' })).toHaveAttribute('href', '/admin/electric/meter-readings')
+  await expect(menu.getByRole('link')).toHaveCount(1)
+  await expectNoHorizontalOverflow(page)
+})
+
 test('office onboarding turns verified source records into one mobile arrival checklist', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'phone-360', 'One phone width proves the isolated onboarding workflow without reading production.')
   await installSyntheticAdminSession(page)

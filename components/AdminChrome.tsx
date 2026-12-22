@@ -94,7 +94,7 @@ const pageNames: Record<string, string> = {
   settings: 'Campground Settings',
   'pump-outs': 'Pump-Out Requests',
   'site-care': 'Site Care Notices',
-  renewals: 'Season Renewal Forecast',
+  renewals: 'Renewals',
   'site-availability': 'Site Availability',
   'system-health': 'System Health & Search',
   'community-feed': 'Campground Messenger',
@@ -132,7 +132,7 @@ const navGroups = [
     links: [
       { href: '/admin/campers', label: 'Camper Records', icon: Users },
       { href: '/admin/camper-standing', label: 'Camper Standing', icon: ShieldCheck },
-      { href: '/admin/renewals', label: 'Renewal Forecast', icon: CalendarClock },
+      { href: '/admin/renewals', label: 'Renewals', icon: CalendarClock },
       { href: '/admin/site-availability', label: 'Site Availability', icon: DoorOpen },
       { href: '/admin/documents', label: 'Documents & Leases', icon: FileText },
       { href: '/admin/waitlist', label: 'Waitlist', icon: BookOpen },
@@ -180,6 +180,13 @@ const navGroups = [
   },
 ]
 
+const mobileShortcuts = [
+  { href: '/admin/campers', label: 'Campers', icon: Users },
+  { href: '/admin/invoices', label: 'Billing', icon: ReceiptText },
+  { href: '/admin/renewals', label: 'Renewals', icon: CalendarClock },
+  { href: '/admin/messages', label: 'Inbox', icon: MessageCircle },
+]
+
 function isActiveLink(pathname: string, href: string) {
   if (href === '/admin') return pathname === '/admin'
   if (href === '/admin/electric') return pathname === href
@@ -197,6 +204,7 @@ function isActiveLink(pathname: string, href: string) {
 export default function AdminChrome({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [pageFilter, setPageFilter] = useState('')
   const [mobileAlertsOpen, setMobileAlertsOpen] = useState(false)
   const [attentionCounts, setAttentionCounts] = useState<Record<string, number>>({})
   const [homeBadgeCount, setHomeBadgeCount] = useState(0)
@@ -277,6 +285,15 @@ export default function AdminChrome({ children }: { children: React.ReactNode })
       document.removeEventListener('visibilitychange', handleVisibility)
     }
   }, [])
+
+  const searchWords = pageFilter.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const visibleNavGroups = navGroups.map((group) => ({
+    ...group,
+    links: group.links.filter((link) => {
+      const title = `${group.label} ${link.label} ${link.href.replace(/[-/]/g, ' ')}`.toLowerCase()
+      return searchWords.every((word) => title.includes(word))
+    }),
+  })).filter((group) => group.links.length > 0)
 
   const section = pathname.split('/')[2] || ''
   const pageTitle = pathname === '/admin' ? 'Operations Dashboard' : pageNames[section] || 'Operations'
@@ -377,10 +394,25 @@ export default function AdminChrome({ children }: { children: React.ReactNode })
 
           <AdminCamperFinder />
 
+          <nav className="admin-mobile-shortcuts" aria-label="Common admin pages">
+            {mobileShortcuts.map(({ href, label, icon: Icon }) => (
+              <a key={href} href={href} aria-current={isActiveLink(pathname, href) ? 'page' : undefined}>
+                <Icon size={16} />
+                <span>{label}</span>
+              </a>
+            ))}
+          </nav>
+
           <SeasonalThemeCard theme={theme} />
 
-          <nav className={`admin-sidebar-nav${mobileMenuOpen ? ' mobile-open' : ''}`}>
-            {navGroups.map((group) => (
+          <nav className={`admin-sidebar-nav${mobileMenuOpen ? ' mobile-open' : ''}`} aria-label="All admin pages">
+            <label className="admin-nav-filter">
+              <Search size={16} aria-hidden="true" />
+              <input type="search" aria-label="Find an admin page" placeholder="Find an admin page"
+                value={pageFilter} onChange={(event) => setPageFilter(event.target.value)} />
+            </label>
+            {!visibleNavGroups.length && <p className="admin-nav-empty" role="status">No matching pages</p>}
+            {visibleNavGroups.map((group) => (
               <section key={group.label} className="admin-sidebar-group">
                 <p>{group.label}</p>
                 {group.links.map((link) => {

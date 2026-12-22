@@ -12,5 +12,18 @@ export async function POST(request: Request) {
     p_camper_id: camperId, p_active: body.active, p_reason: reason.slice(0, 1000), p_actor_email: context.user.email || 'office',
   })
   if (error) return NextResponse.json({ error: ['42883', 'PGRST202'].includes(error.code || '') ? 'The protected camper audit update is not installed yet.' : error.message }, { status: 400 })
+  if (!body.active) {
+    const { error: alertError } = await context.admin
+      .from('admin_notifications')
+      .update({ read_at: new Date().toISOString() })
+      .eq('camper_id', camperId)
+      .eq('source_table', 'season_renewals')
+      .in('type', ['renewal_review', 'nonrenewal_letter_review'])
+      .is('read_at', null)
+    if (alertError) {
+      console.error('Archived camper renewal alerts could not be cleared:', alertError.code)
+      return NextResponse.json({ error: 'The camper was archived. Retry archiving to clear the pending renewal alerts.' }, { status: 503 })
+    }
+  }
   return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } })
 }
