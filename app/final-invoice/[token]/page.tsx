@@ -101,7 +101,7 @@ export default function FinalInvoicePage() {
     <main className="final-invoice-page">
       <section className="final-invoice-shell">
         <header className="final-invoice-hero">
-          <div><span><LockKeyhole size={15} /> PRIVATE INVOICE · PAYMENT ACCESS ONLY</span><h1>Invoice #{invoice.invoice_number}</h1><p>Lot {camper.lot_number || '—'} · {camper.first_name} {camper.last_name}</p></div>
+          <div><span><LockKeyhole size={15} /> PRIVATE INVOICE · PAYMENT ACCESS ONLY</span><h1>Invoice #{invoice.invoice_number}</h1><p>Lot {camper.lot_number || '—'}{!result.paymentOnly && <> · {camper.first_name} {camper.last_name}</>}</p></div>
           <button type="button" onClick={() => printPageWithFlag('data-print-final-invoice')}><Printer size={16} /> Print Invoice</button>
         </header>
 

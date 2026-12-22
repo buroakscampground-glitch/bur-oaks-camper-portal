@@ -812,6 +812,28 @@ test('camper home opens scheduled rent in the matching date window', async ({ pa
   await expect(page.getByRole('region', { name: 'Scheduled lot rent' }).getByText('$750.00')).toBeVisible()
 })
 
+test('a signed-out camper can open a payment-only invoice from a reminder', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'phone-360', 'One phone width verifies the guest payment screen.')
+  await page.route('**/api/final-invoice?token=reminder-fixture', (route) => route.fulfill({ json: {
+    paymentOnly: true,
+    invoice: { id: 'invoice-fixture', invoice_number: 'ELECTRIC-TEST', invoice_type: 'Electric', total_due: 54.03, status: 'sent' },
+    camper: { lot_number: 'TEST' },
+    payment: { canPay: true, cardFee: 0, achFee: 0 },
+  } }))
+  let checkoutRequested = false
+  await page.route('**/api/create-checkout-session', (route) => {
+    expect(route.request().postDataJSON()).toEqual({ finalInvoiceToken: 'reminder-fixture', paymentMethod: 'ach' })
+    checkoutRequested = true
+    return route.fulfill({ json: { url: '/success' } })
+  })
+  await page.goto('/final-invoice/reminder-fixture')
+  await expect(page.getByRole('heading', { name: 'Invoice #ELECTRIC-TEST' })).toBeVisible()
+  await page.getByRole('button', { name: 'Checking / ACH' }).click()
+  await page.getByRole('button', { name: 'Pay $54.03 by ACH' }).click()
+  await page.waitForURL('**/success')
+  expect(checkoutRequested).toBe(true)
+})
+
 test('signed-out visitors are returned to login with their private destination preserved', async ({ page }, testInfo) => {
   test.skip(!['phone-360', 'desktop'].includes(testInfo.project.name), 'One phone width and desktop cover the auth boundary.')
 

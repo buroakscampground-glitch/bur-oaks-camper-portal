@@ -10,6 +10,7 @@ export default function GoogleAnalytics() {
       <Script src={`https://www.googletagmanager.com/gtag/js?id=${measurementId}`} strategy="beforeInteractive" />
       <Script id="bur-oaks-google-analytics" strategy="beforeInteractive">
         {`
+          if (!window.location.pathname.startsWith('/final-invoice/')) {
           window.dataLayer = window.dataLayer || [];
           function gtag(){dataLayer.push(arguments);}
           window.gtag = window.gtag || gtag;
@@ -19,6 +20,7 @@ export default function GoogleAnalytics() {
             send_page_view: false
           });
           document.documentElement.dataset.analyticsReady = '${measurementId}';
+          }
         `}
       </Script>
     </>

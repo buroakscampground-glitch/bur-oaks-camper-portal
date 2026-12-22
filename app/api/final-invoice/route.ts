@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { isInvoiceClosed } from '../../../lib/invoice-balance'
 import { verifyFinalInvoiceToken } from '../../../lib/final-invoice-token'
 import {
   calculateAchProcessingFee,
@@ -50,6 +51,10 @@ export async function GET(request: Request) {
     return NextResponse.json({ closed: true, paid: true, message: 'This payment link is closed because the final invoice has been paid.' }, { status: 410 })
   }
 
+  if (isInvoiceClosed(invoice) || String(invoice.status || '').toLowerCase() === 'draft' || Number(invoice.total_due || 0) <= 0) {
+    return NextResponse.json({ closed: true, message: 'This invoice no longer has a balance available for payment.' }, { status: 410 })
+  }
+
   const feeSettings = await loadPaymentFeeSettings(admin)
   const totalDue = Number(invoice.total_due || 0)
   const items = Array.isArray(invoice.invoice_items) ? invoice.invoice_items : []
@@ -76,8 +81,8 @@ export async function GET(request: Request) {
       })),
     },
     camper: {
-      first_name: camper.first_name,
-      last_name: camper.last_name,
+      first_name: payload.purpose === 'guest_payment' ? null : camper.first_name,
+      last_name: payload.purpose === 'guest_payment' ? null : camper.last_name,
       lot_number: camper.lot_number,
     },
     payment: {

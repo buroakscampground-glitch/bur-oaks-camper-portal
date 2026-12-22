@@ -6,7 +6,8 @@ import { dailyElectricLateFeeTextKey, daysUntilDate, todayInCentral } from './in
 import type { InvoiceNoticeKind } from './invoice-reminder-schedule'
 import { isInvoiceOutstanding } from './invoice-balance'
 import { isNoBillingLot } from './billing-exemptions'
-import { singleSegmentSms } from './sms-segments'
+import { normalizeGsmSms } from './sms-segments'
+import { createGuestInvoicePaymentToken } from './final-invoice-token'
 import { loadActiveAccountPolicies } from './account-policies'
 
 type InvoiceTextKind = InvoiceNoticeKind
@@ -53,18 +54,14 @@ function invoiceCamper(invoice: InvoiceTextRow): AuthCamperRecord | null {
   return invoice.campers || null
 }
 
-function buildInvoiceSms(invoice: InvoiceTextRow, kind: InvoiceTextKind, camper: AuthCamperRecord) {
+function buildInvoiceSms(invoice: InvoiceTextRow, kind: InvoiceTextKind, camper: AuthCamperRecord, paymentUrl: string) {
   const invoiceNumber = invoice.invoice_number || 'new invoice'
   const total = money(invoice.total_due)
   const due = prettyDate(invoice.due_date)
-  const invoiceUrl = portalSmsUrl(`/invoices/${encodeURIComponent(String(invoice.id))}`)
   const site = camper?.lot_number ? `, Lot ${camper.lot_number}` : ''
 
-  const compact = (message: string) => singleSegmentSms({
-    message,
-    url: invoiceUrl,
-    action: 'Pay',
-  })
+  const compact = (message: string) =>
+    normalizeGsmSms(`Bur Oaks account: ${message} Pay: ${paymentUrl} Reply STOP to opt out.`)
 
   if (kind === 'new') {
     return compact(`NEW BILL #${invoiceNumber}${site}: ${total}, due ${due}.`)
@@ -196,7 +193,12 @@ export async function sendInvoiceText({
     return { status: 'skipped', reason: 'No opted-in phone numbers are available for this invoice.' }
   }
 
-  const message = buildInvoiceSms(invoiceRow, kind, camper)
+  const paymentToken = createGuestInvoicePaymentToken(invoiceRow.id, invoiceRow.camper_id, {
+    lifetimeSeconds: 7 * 24 * 60 * 60,
+  })
+  const paymentUrl = portalSmsUrl(`/final-invoice/${encodeURIComponent(paymentToken)}`)
+  const message = buildInvoiceSms(invoiceRow, kind, camper, paymentUrl)
+  const loggedMessage = message.replace(paymentUrl, '[private invoice payment link]')
   const reminderType =
     kind === 'new'
       ? 'New Invoice'
@@ -246,7 +248,7 @@ export async function sendInvoiceText({
       camper_id: recipient.camperId,
       invoice_id: invoiceRow.id,
       reminder_type: reminderType,
-      message,
+      message: loggedMessage,
       sent_at: new Date().toISOString(),
       status: 'sending',
       recipient_phone: recipient.phone,

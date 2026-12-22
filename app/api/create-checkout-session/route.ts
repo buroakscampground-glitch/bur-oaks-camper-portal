@@ -61,6 +61,10 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'This final-invoice payment link is invalid or expired.' }, { status: 410 })
       }
 
+      if (finalPayload.purpose === 'guest_payment' && extraPaymentCents > 0) {
+        return NextResponse.json({ error: 'This link is only for the amount due on this invoice.' }, { status: 400 })
+      }
+
       const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
       const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY
       if (!supabaseUrl || !serviceRoleKey) throw new Error('Final billing is not configured.')
