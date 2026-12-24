@@ -4547,8 +4547,39 @@ button:hover {
   gap: 15px;
 }
 
-.admin-mobile-shortcuts {
-  display: none;
+.admin-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0 0 10px;
+}
+
+.admin-shortcuts a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  border-radius: 10px;
+  background: #edf3eb;
+  color: #254d32;
+  font-size: 11px;
+  font-weight: 800;
+  text-decoration: none;
+}
+
+.admin-shortcuts a:hover {
+  background: #d9e7d9;
+}
+
+.admin-shortcuts a:focus-visible {
+  outline: 2px solid #f4d98c;
+  outline-offset: 2px;
+}
+
+.admin-shortcuts a[aria-current="page"] {
+  background: #315f3d;
+  color: #fff;
 }
 
 .admin-nav-filter {
@@ -5021,31 +5052,14 @@ button:hover {
     margin-top: 14px;
   }
 
-  .admin-mobile-shortcuts {
-    display: grid;
+  .admin-shortcuts {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 4px;
-    margin: 0 0 10px;
   }
 
-  .admin-mobile-shortcuts a {
-    display: flex;
+  .admin-shortcuts a {
     flex-direction: column;
-    align-items: center;
-    justify-content: center;
     gap: 4px;
-    min-height: 44px;
-    border-radius: 10px;
-    background: #edf3eb;
-    color: #254d32;
-    font-size: 11px;
-    font-weight: 800;
-    text-decoration: none;
-  }
-
-  .admin-mobile-shortcuts a[aria-current="page"] {
-    background: #315f3d;
-    color: #fff;
   }
 
   .admin-sidebar-nav.mobile-open {

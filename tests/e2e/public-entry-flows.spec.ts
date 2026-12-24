@@ -1422,14 +1422,17 @@ test('office waitlist turns a synthetic website inquiry into a clear follow-up t
   await expectNoHorizontalOverflow(page)
 })
 
-test('mobile admin exposes common pages and can search the full menu', async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== 'phone-360', 'One phone width verifies the admin menu.')
+test('admin exposes common pages and can search the full menu', async ({ page }, testInfo) => {
+  const phone = testInfo.project.name === 'phone-360'
+  test.skip(!phone && testInfo.project.name !== 'desktop', 'Verify shortcuts on desktop and at one phone width.')
   await installSyntheticAdminSession(page)
   await page.goto('/admin')
   const shortcuts = page.getByRole('navigation', { name: 'Common admin pages' })
   await expect(shortcuts.getByRole('link', { name: 'Renewals' })).toHaveAttribute('href', '/admin/renewals')
   await expect(shortcuts.getByRole('link', { name: 'Billing' })).toHaveAttribute('href', '/admin/invoices')
-  await page.getByRole('button', { name: 'Open admin menu' }).click()
+  await expect(shortcuts.getByRole('link', { name: 'Campers' })).toBeInViewport()
+  await expect(shortcuts.getByRole('link', { name: 'Inbox' })).toBeInViewport()
+  if (phone) await page.getByRole('button', { name: 'Open admin menu' }).click()
   const menu = page.getByRole('navigation', { name: 'All admin pages' })
   await menu.getByRole('searchbox', { name: 'Find an admin page' }).fill('meter review')
   await expect(menu.getByRole('link', { name: 'Meter Reading Review' })).toHaveAttribute('href', '/admin/electric/meter-readings')

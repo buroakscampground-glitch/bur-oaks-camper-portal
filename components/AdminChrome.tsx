@@ -180,7 +180,7 @@ const navGroups = [
   },
 ]
 
-const mobileShortcuts = [
+const adminShortcuts = [
   { href: '/admin/campers', label: 'Campers', icon: Users },
   { href: '/admin/invoices', label: 'Billing', icon: ReceiptText },
   { href: '/admin/renewals', label: 'Renewals', icon: CalendarClock },
@@ -394,8 +394,8 @@ export default function AdminChrome({ children }: { children: React.ReactNode })
 
           <AdminCamperFinder />
 
-          <nav className="admin-mobile-shortcuts" aria-label="Common admin pages">
-            {mobileShortcuts.map(({ href, label, icon: Icon }) => (
+          <nav className="admin-shortcuts" aria-label="Common admin pages">
+            {adminShortcuts.map(({ href, label, icon: Icon }) => (
               <a key={href} href={href} aria-current={isActiveLink(pathname, href) ? 'page' : undefined}>
                 <Icon size={16} />
                 <span>{label}</span>
